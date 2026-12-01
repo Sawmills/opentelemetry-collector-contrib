@@ -24,11 +24,13 @@ Find the full configs of Datadog exporter and their usage in [collector.yaml](./
 ## Datadog authentication response metric
 
 The collector reports the cumulative `otelcol_exporter_auth_responses` counter for
-HTTP 401 and 403 responses. Prometheus exposes it as
+HTTP 401 and 403 responses on metrics and supported manifest sends. Prometheus exposes it as
 `otelcol_exporter_auth_responses_total`. The `status_code` label identifies the response.
-The native Metrics API paths also attach the `exporter` component ID. The default
+The native Metrics API paths, including trace usage metrics, attach the `exporter` component ID. The default
 metrics serializer reports the Datadog Agent's shared transaction counts once per
-collector process. A retry counts when it receives another matching response.
+collector process. The Sawmills logs adapter also reports manifest export responses
+with the exporter ID when Orchestrator Explorer is enabled. The SDK handles regular
+log and trace payload responses internally. A retry counts when it receives another matching response.
 
 ## FAQs
 

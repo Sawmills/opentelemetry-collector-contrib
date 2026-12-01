@@ -65,14 +65,19 @@ func (m *authResponseMetrics) enable(set exporter.Settings, bridgeSDK bool) {
 }
 
 func (m *authResponseMetrics) record(id component.ID, response *http.Response) {
-	if m == nil || response == nil ||
-		(response.StatusCode != http.StatusUnauthorized && response.StatusCode != http.StatusForbidden) {
+	if response != nil {
+		m.recordStatus(id, response.StatusCode)
+	}
+}
+
+func (m *authResponseMetrics) recordStatus(id component.ID, status int) {
+	if m == nil || (status != http.StatusUnauthorized && status != http.StatusForbidden) {
 		return
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	counts := m.native[id]
-	if response.StatusCode == http.StatusUnauthorized {
+	if status == http.StatusUnauthorized {
 		counts.unauthorized++
 	} else {
 		counts.forbidden++

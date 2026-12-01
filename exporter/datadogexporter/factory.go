@@ -568,6 +568,12 @@ func (f *factory) createLogsExporter(
 			return nil, err
 		}
 		logsAgent = la
+		if observer, ok := any(exp).(interface{ SetHTTPStatusObserver(func(int)) }); ok && cfg.OrchestratorExplorer.Enabled {
+			f.authResponses.enable(set, false)
+			observer.SetHTTPStatusObserver(func(status int) {
+				f.authResponses.recordStatus(set.ID, status)
+			})
+		}
 		pusher = exp.ConsumeLogs
 	}
 	return exporterhelper.NewLogs(
