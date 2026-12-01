@@ -46,6 +46,8 @@ var traceCustomHTTPFeatureGate = featuregate.GlobalRegistry().MustRegister(
 )
 
 type traceExporter struct {
+	authResponses *authResponseMetrics
+
 	params exporter.Settings
 	cfg    *datadogconfig.Config
 	ctx    context.Context // ctx triggers shutdown upon cancellation
@@ -176,6 +178,7 @@ func (exp *traceExporter) exportUsageMetrics(ctx context.Context, hosts, tags ma
 	_, err = exp.retrier.DoWithRetries(ctx, func(context.Context) error {
 		ctx2 := clientutil.GetRequestContext(ctx, string(exp.cfg.API.Key))
 		_, httpresp, merr := exp.metricsAPI.SubmitMetrics(ctx2, datadogV2.MetricPayload{Series: series}, *clientutil.GZipSubmitMetricsOptionalParameters)
+		exp.authResponses.record(exp.params.ID, httpresp)
 		return clientutil.WrapError(merr, httpresp)
 	})
 	if err != nil {

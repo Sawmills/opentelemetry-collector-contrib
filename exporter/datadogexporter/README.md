@@ -21,6 +21,15 @@
 
 Find the full configs of Datadog exporter and their usage in [collector.yaml](./examples/collector.yaml). More example configs can be found in the [official documentation](https://docs.datadoghq.com/opentelemetry/setup/collector_exporter/).
 
+## Datadog authentication response metric
+
+The collector reports the cumulative `otelcol_exporter_auth_responses` counter for
+HTTP 401 and 403 responses. Prometheus exposes it as
+`otelcol_exporter_auth_responses_total`. The `status_code` label identifies the response.
+The native Metrics API paths also attach the `exporter` component ID. The default
+metrics serializer reports the Datadog Agent's shared transaction counts once per
+collector process. A retry counts when it receives another matching response.
+
 ## FAQs
 
 ### Why am I getting errors 413 - Request Entity Too Large, how do I fix it?
