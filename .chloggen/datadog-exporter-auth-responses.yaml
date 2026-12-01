@@ -1,0 +1,4 @@
+change_type: enhancement
+component: exporter/datadog
+note: Count HTTP 401 and 403 responses on Datadog metric and supported manifest sends.
+issues: []

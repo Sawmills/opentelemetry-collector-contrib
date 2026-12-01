@@ -36,6 +36,8 @@ import (
 )
 
 type metricsExporter struct {
+	authResponses *authResponseMetrics
+
 	params           exporter.Settings
 	cfg              *datadogconfig.Config
 	agntConfig       *config.AgentConfig
@@ -139,6 +141,7 @@ func (exp *metricsExporter) pushSketches(ctx context.Context, sl sketches.Sketch
 	clientutil.SetDDHeaders(req.Header, exp.params.BuildInfo, string(exp.cfg.API.Key))
 	clientutil.SetExtraHeaders(req.Header, clientutil.ProtobufHeaders)
 	resp, err := exp.metricsAPI.Client.Cfg.HTTPClient.Do(req)
+	exp.authResponses.record(exp.params.ID, resp)
 	if err != nil {
 		return clientutil.WrapError(fmt.Errorf("failed to do sketches HTTP request: %w", err), resp)
 	}
@@ -202,6 +205,7 @@ func (exp *metricsExporter) PushMetricsData(ctx context.Context, md pmetric.Metr
 		_, experr := exp.retrier.DoWithRetries(ctx, func(context.Context) error {
 			ctx = clientutil.GetRequestContext(ctx, string(exp.cfg.API.Key))
 			_, httpresp, merr := exp.metricsAPI.SubmitMetrics(ctx, datadogV2.MetricPayload{Series: ms}, *clientutil.GZipSubmitMetricsOptionalParameters)
+			exp.authResponses.record(exp.params.ID, httpresp)
 			return clientutil.WrapError(merr, httpresp)
 		})
 		errs = append(errs, experr)

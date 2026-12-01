@@ -89,6 +89,8 @@ func consumeResource(metadataReporter *inframetadata.Reporter, res pcommon.Resou
 }
 
 type factory struct {
+	authResponses authResponseMetrics
+
 	onceMetadata sync.Once
 
 	onceProvider   sync.Once
@@ -358,7 +360,11 @@ func (f *factory) createMetricsExporter(
 			},
 			HostMetadata: cfg.HostMetadata,
 		}
-		return sf.CreateMetrics(ctx, set, ex)
+		exp, err := sf.CreateMetrics(ctx, set, ex)
+		if err == nil {
+			f.authResponses.enable(set, true)
+		}
+		return exp, err
 	default:
 		exp, metricsErr := newMetricsExporter(ctx, set, cfg, acfg, &f.onceMetadata, attrsTranslator, hostProvider, metadataReporter, statsIn, f.gatewayUsage)
 		if metricsErr != nil {
@@ -366,6 +372,8 @@ func (f *factory) createMetricsExporter(
 			wg.Wait() // then wait for shutdown
 			return nil, metricsErr
 		}
+		f.authResponses.enable(set, false)
+		exp.authResponses = &f.authResponses
 		pushMetricsFn = exp.PushMetricsDataScrubbed
 	}
 
@@ -483,6 +491,8 @@ func (f *factory) createTracesExporter(
 			wg.Wait() // then wait for shutdown
 			return nil, err2
 		}
+		f.authResponses.enable(set, false)
+		tracex.authResponses = &f.authResponses
 		pusher = tracex.consumeTraces
 		stop = func(context.Context) error {
 			cancel() // first cancel context
@@ -558,6 +568,12 @@ func (f *factory) createLogsExporter(
 			return nil, err
 		}
 		logsAgent = la
+		if observer, ok := any(exp).(interface{ SetHTTPStatusObserver(func(int)) }); ok && cfg.OrchestratorExplorer.Enabled {
+			f.authResponses.enable(set, false)
+			observer.SetHTTPStatusObserver(func(status int) {
+				f.authResponses.recordStatus(set.ID, status)
+			})
+		}
 		pusher = exp.ConsumeLogs
 	}
 	return exporterhelper.NewLogs(
