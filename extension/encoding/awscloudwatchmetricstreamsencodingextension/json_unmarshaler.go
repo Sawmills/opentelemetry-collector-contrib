@@ -47,7 +47,7 @@ type formatJSONUnmarshaler struct {
 
 func (r *formatJSONUnmarshaler) UnmarshalMetrics(record []byte) (pmetric.Metrics, error) {
 	// Decode as a stream but flush all at once using flush options
-	decoder, err := r.NewMetricsDecoder(bytes.NewReader(record), encoding.WithOffset(0), encoding.WithFlushBytes(0))
+	decoder, err := r.NewMetricsDecoder(bytes.NewReader(record), encoding.WithOffset(0), encoding.WithFlushBytes(0), encoding.WithFlushItems(0))
 	if err != nil {
 		return pmetric.Metrics{}, err
 	}

@@ -1,0 +1,9 @@
+change_type: bug_fix
+component: extension/awscloudwatchmetricstreams_encoding
+note: Decode every record of a JSON metric stream object instead of silently stopping after the decoder's default 1000-item flush (SAW-14686).
+issues: [179]
+subtext: |
+  `UnmarshalMetrics` created the stream decoder with `WithFlushBytes(0)` but not `WithFlushItems(0)`, so
+  `DecodeMetrics` returned after 1000 lines and the remaining records of the S3 object were dropped
+  without any error or metric. Mirrors the OTLP unmarshaler, which disables both flush triggers.
+change_logs: [user]
