@@ -47,7 +47,7 @@ func TestSerializerAuthResponseMetrics(t *testing.T) {
 	factory := NewFactory()
 	cfg := factory.CreateDefaultConfig().(*datadogconfig.Config)
 	cfg.API.Key = configopaque.String(strings.Repeat("z", 32))
-	cfg.API.FailOnInvalidKey = false
+	cfg.API.FailOnInvalidKey = true
 	cfg.Hostname = "auth-response-test"
 	cfg.HostMetadata.Enabled = false
 	cfg.Metrics.Endpoint = server.URL
@@ -105,7 +105,7 @@ func TestNativeAuthResponseMetrics(t *testing.T) {
 	factory := NewFactory()
 	cfg := factory.CreateDefaultConfig().(*datadogconfig.Config)
 	cfg.API.Key = configopaque.String(strings.Repeat("z", 32))
-	cfg.API.FailOnInvalidKey = false
+	cfg.API.FailOnInvalidKey = true
 	cfg.Hostname = "auth-response-test"
 	cfg.HostMetadata.Enabled = false
 	cfg.Metrics.Endpoint = server.URL
