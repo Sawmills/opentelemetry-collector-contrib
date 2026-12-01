@@ -46,7 +46,15 @@ func (m *authResponseMetrics) enable(set exporter.Settings, bridgeSDK bool) {
 
 	// The Agent owns one transaction counter per process.
 	m.once.Do(func() {
-		_, err := set.MeterProvider.Meter("github.com/open-telemetry/opentelemetry-collector-contrib/exporter/datadogexporter").
+		provider := set.MeterProvider
+		// The callback covers multiple components and signals. The exporter attribute
+		// on each observation carries the native component ID.
+		if scoped, ok := provider.(interface {
+			DropInjectedAttributes(...string) metric.MeterProvider
+		}); ok {
+			provider = scoped.DropInjectedAttributes("otelcol.component.id", "otelcol.component.kind", "otelcol.signal")
+		}
+		_, err := provider.Meter("github.com/open-telemetry/opentelemetry-collector-contrib/exporter/datadogexporter").
 			Int64ObservableCounter(authResponseMetricName,
 				metric.WithDescription("Number of HTTP 401 and 403 responses received by the exporter."),
 				metric.WithInt64Callback(m.observe))

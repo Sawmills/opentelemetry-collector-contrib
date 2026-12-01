@@ -1,0 +1,4 @@
+change_type: enhancement
+component: exporter/datadog
+note: Report the number of HTTP 401 and 403 responses received by Datadog exporters.
+issues: []
