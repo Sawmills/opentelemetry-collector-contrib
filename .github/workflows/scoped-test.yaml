@@ -144,7 +144,7 @@ jobs:
     runs-on: >-
       ${{ github.repository == 'Sawmills/opentelemetry-collector-contrib' &&
       github.actor == github.event.pull_request.user.login &&
-      github.event.pull_request.user.type == 'User' &&
+      (github.event.pull_request.user.type == 'User' || startsWith(github.base_ref, 'runson-proof/')) &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       (vars.RUNNER_PROVIDER == 'runson' &&
       format('runs-on={0}/cpu=4/ram=8/family=c8a.xlarge/image=ubuntu24-full-x64/spot=false/retry=false/ssh=false/extras=s3-cache', github.run_id) ||
@@ -170,7 +170,7 @@ jobs:
             ${{ !startsWith(runner.name, 'runs-on--') &&
             github.repository == 'Sawmills/opentelemetry-collector-contrib' &&
             github.actor == github.event.pull_request.user.login &&
-            github.event.pull_request.user.type == 'User' &&
+            (github.event.pull_request.user.type == 'User' || startsWith(github.base_ref, 'runson-proof/')) &&
             github.event.pull_request.head.repo.full_name == github.repository &&
             'true' || 'false' }}
 
