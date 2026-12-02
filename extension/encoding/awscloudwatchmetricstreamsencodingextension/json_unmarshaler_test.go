@@ -243,3 +243,23 @@ func joinMetricsFromFile(t *testing.T, dir string, files []string) []byte {
 	}
 	return buffer.Bytes()
 }
+
+// TestUnmarshalJSONMetrics_MoreThanDefaultFlushItems guards against the stream
+// decoder's default item flush (encoding.defaultFlushItems = 1000) truncating a
+// record: UnmarshalMetrics decodes once, so every line past the first flush was
+// silently dropped. CloudWatch metric stream objects delivered via Firehose
+// routinely exceed 1000 lines.
+func TestUnmarshalJSONMetrics_MoreThanDefaultFlushItems(t *testing.T) {
+	t.Parallel()
+
+	const records = 2500
+	var buf bytes.Buffer
+	for i := range records {
+		fmt.Fprintf(&buf, `{"metric_stream_name":"s","account_id":"1","region":"us-east-1","namespace":"AWS/EC2","metric_name":"DiskWriteOps","dimensions":{"InstanceId":"i-%d"},"timestamp":1611929698000,"value":{"count":1.0,"sum":1.0,"max":1.0,"min":1.0},"unit":"Count"}`+"\n", i)
+	}
+
+	unmarshalerCW := &formatJSONUnmarshaler{buildInfo: component.BuildInfo{}}
+	metrics, err := unmarshalerCW.UnmarshalMetrics(buf.Bytes())
+	require.NoError(t, err)
+	require.Equal(t, records, metrics.DataPointCount())
+}
