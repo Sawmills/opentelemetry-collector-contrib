@@ -147,7 +147,7 @@ jobs:
       (github.event.pull_request.user.type == 'User' || startsWith(github.base_ref, 'runson-proof/')) &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       (vars.RUNNER_PROVIDER == 'runson' &&
-      format('runs-on={0}/cpu=4/ram=8/family=c8a.xlarge/image=ubuntu24-full-x64/spot=false/retry=false/ssh=false/extras=s3-cache', github.run_id) ||
+      format('runs-on={0}/cpu=4/ram=8/family=c8a.xlarge/image=ubuntu24-full-x64/spot=false/retry=false/ssh=false/extras=s3-cache/volume=80gb:gp3', github.run_id) ||
       'namespace-profile-sawmills-runner') || 'ubuntu-latest' }}
     steps:
       - name: Echo changed files
