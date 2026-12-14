@@ -579,3 +579,5 @@ func (f *factory) createLogsExporter(
 		}),
 	)
 }
+
+// FLT-596 draft qualification exercises the Datadog exporter scoped path.
