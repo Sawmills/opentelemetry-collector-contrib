@@ -158,22 +158,6 @@ jobs:
             echo "GOCACHE=$RUNNER_TEMP/scoped-go-build"
             echo "GOMODCACHE=$RUNNER_TEMP/scoped-go-mod"
           } >> "$GITHUB_ENV"
-      - name: Sample peak disk use for the hosted qualification
-        shell: bash
-        run: |
-          set -euo pipefail
-          : "${BASELINE_SPACE:?missing disk baseline}"
-          probe="$RUNNER_TEMP/scoped-disk-proof"
-          mkdir "$probe"
-          free_space() { df -BM --output=avail / | awk 'NR == 2 {sub(/M$/, "", $1); print $1}'; }
-          free_space > "$probe/samples"
-          (
-            while [[ ! -f "$probe/stop" ]]; do
-              free_space
-              sleep 1
-            done
-          ) </dev/null >> "$probe/samples" 2> "$probe/errors" &
-
       # Let the scoped commands fetch their own dependencies. A cold
       # repo-wide download or cache restore can exceed hosted disk space.
       - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6
@@ -232,22 +216,6 @@ jobs:
           done <<< "$dependent_modules"
 
       - run: ./.github/workflows/scripts/check-disk-space.sh
-
-      - name: Verify hosted disk capacity
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          probe="$RUNNER_TEMP/scoped-disk-proof"
-          touch "$probe/stop"
-          test ! -s "$probe/errors"
-          samples=$(wc -l < "$probe/samples")
-          test "$samples" -gt 1
-          lowest_free=$(sort -n "$probe/samples" | sed -n '1p')
-          test "$lowest_free" -gt 0
-          peak=$((BASELINE_SPACE - lowest_free))
-          echo "Scoped hosted peak disk use: $peak MiB across $samples samples."
-          test "$peak" -le 14336
 
   queuedrain-harness:
     needs: changedfiles

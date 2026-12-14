@@ -337,5 +337,3 @@ func TestCheckAndCastConfigError(t *testing.T) {
 	assert.Contains(t, err.Error(), "expected config of type *datadog.Config")
 	assert.Contains(t, err.Error(), "got *datadogexporter.wrongConfig")
 }
-
-// FLT-596 draft qualification exercises the Datadog exporter scoped path.
