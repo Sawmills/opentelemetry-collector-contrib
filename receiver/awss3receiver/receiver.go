@@ -261,9 +261,12 @@ func (r *metricsReceiver) processReceivedData(ctx context.Context, rcvr *awss3Re
 	if err != nil {
 		return &undecodableObjectError{reason: "decode_failed", err: err}
 	}
+	// Count before ConsumeMetrics: the consumer may mutate the batch, and pdata
+	// must not be read after it returns.
+	numPoints := metrics.DataPointCount()
 	obsCtx := rcvr.obsrecv.StartMetricsOp(ctx)
 	err = r.consumer.ConsumeMetrics(ctx, metrics)
-	rcvr.obsrecv.EndMetricsOp(obsCtx, format, metrics.MetricCount(), err)
+	rcvr.obsrecv.EndMetricsOp(obsCtx, format, numPoints, err)
 	return err
 }
 
