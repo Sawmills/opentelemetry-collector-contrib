@@ -1,0 +1,5 @@
+change_type: bug_fix
+component: receiver/awss3
+note: Count data points, not metrics, in `otelcol_receiver_accepted_metric_points` and `otelcol_receiver_refused_metric_points` for metrics read from S3, so CloudWatch metric-stream sources are no longer undercounted.
+issues: [15367]
+change_logs: [user]

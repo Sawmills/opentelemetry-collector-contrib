@@ -263,7 +263,7 @@ func (r *metricsReceiver) processReceivedData(ctx context.Context, rcvr *awss3Re
 	}
 	obsCtx := rcvr.obsrecv.StartMetricsOp(ctx)
 	err = r.consumer.ConsumeMetrics(ctx, metrics)
-	rcvr.obsrecv.EndMetricsOp(obsCtx, format, metrics.MetricCount(), err)
+	rcvr.obsrecv.EndMetricsOp(obsCtx, format, metrics.DataPointCount(), err)
 	return err
 }
 
