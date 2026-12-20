@@ -10,6 +10,7 @@ on:
 permissions: read-all
 
 env:
+  NODE_USE_ENV_PROXY: "1"
   TEST_RESULTS: testbed/tests/results/junit/results.xml
   # Make sure to exit early if cache segment download times out after 2 minutes.
   # We limit cache download as a whole to 5 minutes.
@@ -23,7 +24,12 @@ concurrency:
 jobs:
   setup-environment:
     timeout-minutes: 30
-    runs-on: ${{ github.repository == 'Sawmills/opentelemetry-collector-contrib' && 'namespace-profile-sawmills-runner' || 'ubuntu-24.04' }}
+    runs-on: >-
+      ${{ github.repository == 'Sawmills/opentelemetry-collector-contrib' && vars.RUNNER_PROVIDER == 'runson' &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      github.event_name == 'push' || github.event_name == 'merge_group') &&
+      format('runs-on={0}/cpu=4/ram=8/family=c8a.xlarge/image=ubuntu24-full-x64/spot=false/retry=false/ssh=false/extras=s3-cache/volume=80gb:gp3', github.run_id) ||
+      (github.repository == 'Sawmills/opentelemetry-collector-contrib' && 'namespace-profile-sawmills-runner' || 'ubuntu-24.04') }}
     if: ${{ github.actor != 'dependabot[bot]' }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -64,7 +70,14 @@ jobs:
           - pkg
           - cmd-0
           - other
-    runs-on: ${{ github.repository == 'Sawmills/opentelemetry-collector-contrib' && (matrix.group == 'internal' || matrix.group == 'receiver-1' || matrix.group == 'receiver-3' || (matrix.goos == 'linux' && matrix.group == 'extension')) && 'namespace-profile-sawmills-runner-xlarge' || 'ubuntu-24.04' }}
+    runs-on: >-
+      ${{ github.repository == 'Sawmills/opentelemetry-collector-contrib' &&
+      (matrix.group == 'internal' || matrix.group == 'receiver-1' || matrix.group == 'receiver-3' || (matrix.goos == 'linux' && matrix.group == 'extension')) &&
+      (vars.RUNNER_PROVIDER == 'runson' &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      github.event_name == 'push' || github.event_name == 'merge_group') &&
+      format('runs-on={0}/cpu=16/ram=32/family=c8a.4xlarge/image=ubuntu24-full-x64/spot=false/retry=false/ssh=false/extras=s3-cache/volume=100gb:gp3', github.run_id) ||
+      'namespace-profile-sawmills-runner-xlarge') || 'ubuntu-24.04' }}
     needs: [setup-environment]
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -124,7 +137,12 @@ jobs:
         run: make gogovulncheck GROUP=${{ matrix.group }}
       - run: ./.github/workflows/scripts/check-disk-space.sh
   checks:
-    runs-on: ${{ github.repository == 'Sawmills/opentelemetry-collector-contrib' && 'namespace-profile-sawmills-runner' || 'ubuntu-24.04' }}
+    runs-on: >-
+      ${{ github.repository == 'Sawmills/opentelemetry-collector-contrib' && vars.RUNNER_PROVIDER == 'runson' &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      github.event_name == 'push' || github.event_name == 'merge_group') &&
+      format('runs-on={0}/cpu=4/ram=8/family=c8a.xlarge/image=ubuntu24-full-x64/spot=false/retry=false/ssh=false/extras=s3-cache/volume=80gb:gp3', github.run_id) ||
+      (github.repository == 'Sawmills/opentelemetry-collector-contrib' && 'namespace-profile-sawmills-runner' || 'ubuntu-24.04') }}
     needs: [setup-environment]
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -378,7 +396,12 @@ jobs:
           fi
 
   correctness-traces:
-    runs-on: ${{ github.repository == 'Sawmills/opentelemetry-collector-contrib' && 'namespace-profile-sawmills-runner-xlarge' || 'ubuntu-24.04' }}
+    runs-on: >-
+      ${{ github.repository == 'Sawmills/opentelemetry-collector-contrib' && vars.RUNNER_PROVIDER == 'runson' &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      github.event_name == 'push' || github.event_name == 'merge_group') &&
+      format('runs-on={0}/cpu=16/ram=32/family=c8a.4xlarge/image=ubuntu24-full-x64/spot=false/retry=false/ssh=false/extras=s3-cache/volume=100gb:gp3', github.run_id) ||
+      (github.repository == 'Sawmills/opentelemetry-collector-contrib' && 'namespace-profile-sawmills-runner-xlarge' || 'ubuntu-24.04') }}
     needs: [setup-environment]
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -390,7 +413,12 @@ jobs:
         run: make -C testbed run-correctness-traces-tests
       - run: ./.github/workflows/scripts/check-disk-space.sh
   correctness-metrics:
-    runs-on: ${{ github.repository == 'Sawmills/opentelemetry-collector-contrib' && 'namespace-profile-sawmills-runner-xlarge' || 'ubuntu-24.04' }}
+    runs-on: >-
+      ${{ github.repository == 'Sawmills/opentelemetry-collector-contrib' && vars.RUNNER_PROVIDER == 'runson' &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      github.event_name == 'push' || github.event_name == 'merge_group') &&
+      format('runs-on={0}/cpu=16/ram=32/family=c8a.4xlarge/image=ubuntu24-full-x64/spot=false/retry=false/ssh=false/extras=s3-cache/volume=100gb:gp3', github.run_id) ||
+      (github.repository == 'Sawmills/opentelemetry-collector-contrib' && 'namespace-profile-sawmills-runner-xlarge' || 'ubuntu-24.04') }}
     needs: [setup-environment]
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -403,7 +431,12 @@ jobs:
       - run: ./.github/workflows/scripts/check-disk-space.sh
 
   build-examples:
-    runs-on: ${{ github.repository == 'Sawmills/opentelemetry-collector-contrib' && 'namespace-profile-sawmills-runner' || 'ubuntu-24.04' }}
+    runs-on: >-
+      ${{ github.repository == 'Sawmills/opentelemetry-collector-contrib' && vars.RUNNER_PROVIDER == 'runson' &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      github.event_name == 'push' || github.event_name == 'merge_group') &&
+      format('runs-on={0}/cpu=4/ram=8/family=c8a.xlarge/image=ubuntu24-full-x64/spot=false/retry=false/ssh=false/extras=s3-cache/volume=80gb:gp3', github.run_id) ||
+      (github.repository == 'Sawmills/opentelemetry-collector-contrib' && 'namespace-profile-sawmills-runner' || 'ubuntu-24.04') }}
     needs: [setup-environment]
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6

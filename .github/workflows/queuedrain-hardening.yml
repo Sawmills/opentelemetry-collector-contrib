@@ -36,9 +36,14 @@ permissions: read-all
 jobs:
   harness:
     if: github.repository == 'Sawmills/opentelemetry-collector-contrib'
-    runs-on: namespace-profile-sawmills-runner
+    runs-on: >-
+      ${{ github.repository == 'Sawmills/opentelemetry-collector-contrib' && vars.RUNNER_PROVIDER == 'runson' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      format('runs-on={0}/cpu=4/ram=8/family=c8a.xlarge/image=ubuntu24-full-x64/spot=false/retry=false/ssh=false/extras=s3-cache/volume=80gb:gp3', github.run_id) ||
+      'namespace-profile-sawmills-runner' }}
     timeout-minutes: 35
     env:
+      NODE_USE_ENV_PROXY: "1"
       ARTIFACT_ROOT: /tmp/queuedrain-artifacts
       HARNESS_PHASE: ${{ github.event.inputs.phase || 'green' }}
       PAYLOAD_SIZES_CSV: ${{ github.event.inputs.payload_sizes_csv || '262144,1048576' }}

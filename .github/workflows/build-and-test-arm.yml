@@ -7,6 +7,7 @@ on:
   merge_group:
   pull_request:
 env:
+  NODE_USE_ENV_PROXY: "1"
   TEST_RESULTS: testbed/tests/results/junit/results.xml
   # Make sure to exit early if cache segment download times out after 2 minutes.
   # We limit cache download as a whole to 5 minutes.
@@ -21,7 +22,12 @@ concurrency:
 
 jobs:
   setup-environment:
-    runs-on: ${{ github.repository == 'Sawmills/opentelemetry-collector-contrib' && 'namespace-profile-sawmills-runner-arm64' || 'ubuntu-22.04-arm' }}
+    runs-on: >-
+      ${{ github.repository == 'Sawmills/opentelemetry-collector-contrib' && vars.RUNNER_PROVIDER == 'runson' &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      github.event_name == 'push' || github.event_name == 'merge_group') &&
+      format('runs-on={0}/cpu=4/ram=8/family=c8g.xlarge/image=ubuntu24-full-arm64/spot=false/retry=false/ssh=false/extras=s3-cache/volume=80gb:gp3', github.run_id) ||
+      (github.repository == 'Sawmills/opentelemetry-collector-contrib' && 'namespace-profile-sawmills-runner-arm64' || 'ubuntu-22.04-arm') }}
     if: ${{ github.actor != 'dependabot[bot]' && (!contains(github.event.pull_request.labels.*.name, 'Skip ARM') || github.event_name == 'push' || github.event_name == 'merge_group') }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -54,7 +60,12 @@ jobs:
           - cmd-0
           - other
     timeout-minutes: 30
-    runs-on: ${{ github.repository == 'Sawmills/opentelemetry-collector-contrib' && 'namespace-profile-sawmills-runner-arm64' || 'ubuntu-22.04-arm' }}
+    runs-on: >-
+      ${{ github.repository == 'Sawmills/opentelemetry-collector-contrib' && vars.RUNNER_PROVIDER == 'runson' &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      github.event_name == 'push' || github.event_name == 'merge_group') &&
+      format('runs-on={0}/cpu=4/ram=16/family=m8g.xlarge/image=ubuntu24-full-arm64/spot=false/retry=false/ssh=false/extras=s3-cache/volume=80gb:gp3', github.run_id) ||
+      (github.repository == 'Sawmills/opentelemetry-collector-contrib' && 'namespace-profile-sawmills-runner-arm64' || 'ubuntu-22.04-arm') }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
       - uses: ./.github/actions/setup-go-tools
