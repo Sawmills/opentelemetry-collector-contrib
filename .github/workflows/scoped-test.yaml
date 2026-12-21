@@ -73,6 +73,12 @@ jobs:
             exit 0
           fi
 
+          ci_workflow_changes=$(printf '%s\n' "$changed_files" | grep -vE '^(\.github/workflows/(build-and-test\.yml|build-and-test-arm\.yml|queuedrain-hardening\.yml|scoped-test\.yaml)|\.github/actions/setup-go-tools/action\.yml)$' || true)
+          if [[ -z "$ci_workflow_changes" ]]; then
+            echo "mode=ci_workflows" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           non_go_changes=$(printf '%s\n' "$changed_files" | grep -vE '.*\.go$|(^|/)go\.(mod|sum)$|(^|/)metadata\.yaml$|(^|/)config\.schema\.yaml$|(^|/)README\.md$|(^|/)documentation\.md$|^\.chloggen/.+\.yaml$|^\.github/workflows/(build-and-test-arm\.yml|scoped-test\.yaml)$|^\.github/workflows/scripts/filter-govulncheck(_test)?\.py$|^internal/buildscripts/ocb-add-replaces\.sh$|^\.github/workflows/scripts/check-collector-module-version\.sh$|^\.github/workflows/scripts/collector-module-version-exceptions\.txt$|^\.golangci\.yml$' || true)
           if [[ -n "$non_go_changes" ]]; then
             echo "mode=full_fallback" >> "$GITHUB_OUTPUT"
@@ -231,6 +237,29 @@ jobs:
         run: |
           python3 -m unittest discover -s test/queuedrain -p '*test.py'
 
+  ci-workflows:
+    needs: changedfiles
+    if: needs.changedfiles.outputs.mode == 'ci_workflows'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - name: Validate allowlisted CI workflow and action YAML syntax
+        run: |
+          python3 - <<'PY'
+          import pathlib, yaml
+          files = [
+              ".github/workflows/build-and-test.yml",
+              ".github/workflows/build-and-test-arm.yml",
+              ".github/workflows/queuedrain-hardening.yml",
+              ".github/workflows/scoped-test.yaml",
+              ".github/actions/setup-go-tools/action.yml",
+          ]
+          for path in files:
+              doc = yaml.safe_load(pathlib.Path(path).read_text(encoding="utf-8"))
+              assert isinstance(doc, dict), f"{path}: expected YAML mapping"
+              print(f"OK {path}")
+          PY
+
   scoped-tests-cross-platform:
     needs: changedfiles
     if: needs.changedfiles.outputs.mode == 'scoped'
@@ -281,12 +310,13 @@ jobs:
     # wait for all runners completion
     if: ${{ always() }}
     runs-on: ubuntu-24.04
-    needs: [changedfiles, scoped-tests-ubuntu, queuedrain-harness]
+    needs: [changedfiles, scoped-tests-ubuntu, queuedrain-harness, ci-workflows]
     steps:
       - name: Print result
         run: |
           echo "mode=${{ needs.changedfiles.outputs.mode }}"
           echo "scoped_ubuntu_result=${{ needs.scoped-tests-ubuntu.result }}"
+          echo "ci_workflows_result=${{ needs.ci-workflows.result }}"
       - name: Interpret result
         run: |
           mode="${{ needs.changedfiles.outputs.mode }}"
@@ -299,6 +329,14 @@ jobs:
                 echo "Queuedrain harness gate passed."
               else
                 echo "Queuedrain harness gate failed."
+                exit 1
+              fi
+              ;;
+            ci_workflows)
+              if [[ success == "${{ needs.ci-workflows.result }}" ]]; then
+                echo "CI workflow syntax gate passed."
+              else
+                echo "CI workflow syntax gate failed."
                 exit 1
               fi
               ;;
