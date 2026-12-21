@@ -36,7 +36,7 @@ permissions: read-all
 jobs:
   harness:
     if: github.repository == 'Sawmills/opentelemetry-collector-contrib'
-    runs-on: namespace-profile-sawmills-runner
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
       ARTIFACT_ROOT: /tmp/queuedrain-artifacts
@@ -50,7 +50,7 @@ jobs:
       - uses: ./.github/actions/setup-go-tools
         with:
           go-version: oldstable
-          use-namespace-cache: "true"
+          use-namespace-cache: "false"
 
       - name: Install kind
         run: go install sigs.k8s.io/kind@v0.30.0
