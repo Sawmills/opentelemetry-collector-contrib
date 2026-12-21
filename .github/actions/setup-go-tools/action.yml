@@ -35,22 +35,16 @@ runs:
         chmod +x "${{ inputs.repo-path }}/.github/workflows/scripts/free-disk-space.sh"
         "${{ inputs.repo-path }}/.github/workflows/scripts/free-disk-space.sh"
 
-    - name: Configure RunsOn cache
-      if: startsWith(runner.name, 'runs-on--')
-      uses: runs-on/action@284bff869d4a825f778ac7c38e50f1e31ef198fd # v2.6.0
-      with:
-        show_env: false
-
     - name: Setup Go
       uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6
       id: go-setup
       with:
         go-version: ${{ inputs.go-version }}
         # Always format the path. "./pattern" is valid, handling both root (.) and subdirs.
-        cache: ${{ inputs.use-namespace-cache != 'true' || startsWith(runner.name, 'runs-on--') }}
+        cache: ${{ inputs.use-namespace-cache != 'true' }}
         cache-dependency-path: ${{ format('{0}/{1}', inputs.repo-path, inputs.cache-dependency-path) }}
     - name: Set up Namespace Go cache
-      if: inputs.use-namespace-cache == 'true' && !startsWith(runner.name, 'runs-on--')
+      if: inputs.use-namespace-cache == 'true'
       uses: namespacelabs/nscloud-cache-action@15799a6b54e5765f85b2aac25b3f0df43ed571c0 # v1.4.3
       with:
         path: |
@@ -60,7 +54,7 @@ runs:
 
     - name: Install dependencies (gomoddownload)
       # Only download if setup-go didn't restore a cache.
-      if: inputs.gomoddownload == 'true' && (inputs.use-namespace-cache != 'true' || startsWith(runner.name, 'runs-on--')) && steps.go-setup.outputs.cache-hit != 'true'
+      if: inputs.gomoddownload == 'true' && inputs.use-namespace-cache != 'true' && steps.go-setup.outputs.cache-hit != 'true'
       shell: bash
       working-directory: ${{ inputs.repo-path }}
       run: make -j2 gomoddownload
