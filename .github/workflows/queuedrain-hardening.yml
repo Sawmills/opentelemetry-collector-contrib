@@ -38,7 +38,7 @@ jobs:
     if: github.repository == 'Sawmills/opentelemetry-collector-contrib'
     runs-on: >-
       ${{ github.repository == 'Sawmills/opentelemetry-collector-contrib' && vars.RUNNER_PROVIDER == 'runson' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main') &&
       format('runs-on={0}/cpu=4/ram=8/family=c8a.xlarge/image=ubuntu24-full-x64/spot=false/retry=false/ssh=false/extras=s3-cache/volume=80gb:gp3', github.run_id) ||
       'namespace-profile-sawmills-runner' }}
     timeout-minutes: 35

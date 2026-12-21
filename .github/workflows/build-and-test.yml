@@ -26,8 +26,7 @@ jobs:
     timeout-minutes: 30
     runs-on: >-
       ${{ github.repository == 'Sawmills/opentelemetry-collector-contrib' && vars.RUNNER_PROVIDER == 'runson' &&
-      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
-      github.event_name == 'push' || github.event_name == 'merge_group') &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'merge_group') &&
       format('runs-on={0}/cpu=4/ram=8/family=c8a.xlarge/image=ubuntu24-full-x64/spot=false/retry=false/ssh=false/extras=s3-cache/volume=80gb:gp3', github.run_id) ||
       (github.repository == 'Sawmills/opentelemetry-collector-contrib' && 'namespace-profile-sawmills-runner' || 'ubuntu-24.04') }}
     if: ${{ github.actor != 'dependabot[bot]' }}
@@ -74,8 +73,7 @@ jobs:
       ${{ github.repository == 'Sawmills/opentelemetry-collector-contrib' &&
       (matrix.group == 'internal' || matrix.group == 'receiver-1' || matrix.group == 'receiver-3' || (matrix.goos == 'linux' && matrix.group == 'extension')) &&
       (vars.RUNNER_PROVIDER == 'runson' &&
-      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
-      github.event_name == 'push' || github.event_name == 'merge_group') &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'merge_group') &&
       format('runs-on={0}/cpu=16/ram=32/family=c8a.4xlarge/image=ubuntu24-full-x64/spot=false/retry=false/ssh=false/extras=s3-cache/volume=100gb:gp3', github.run_id) ||
       'namespace-profile-sawmills-runner-xlarge') || 'ubuntu-24.04' }}
     needs: [setup-environment]
@@ -139,8 +137,7 @@ jobs:
   checks:
     runs-on: >-
       ${{ github.repository == 'Sawmills/opentelemetry-collector-contrib' && vars.RUNNER_PROVIDER == 'runson' &&
-      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
-      github.event_name == 'push' || github.event_name == 'merge_group') &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'merge_group') &&
       format('runs-on={0}/cpu=4/ram=8/family=c8a.xlarge/image=ubuntu24-full-x64/spot=false/retry=false/ssh=false/extras=s3-cache/volume=80gb:gp3', github.run_id) ||
       (github.repository == 'Sawmills/opentelemetry-collector-contrib' && 'namespace-profile-sawmills-runner' || 'ubuntu-24.04') }}
     needs: [setup-environment]
@@ -398,8 +395,7 @@ jobs:
   correctness-traces:
     runs-on: >-
       ${{ github.repository == 'Sawmills/opentelemetry-collector-contrib' && vars.RUNNER_PROVIDER == 'runson' &&
-      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
-      github.event_name == 'push' || github.event_name == 'merge_group') &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'merge_group') &&
       format('runs-on={0}/cpu=16/ram=32/family=c8a.4xlarge/image=ubuntu24-full-x64/spot=false/retry=false/ssh=false/extras=s3-cache/volume=100gb:gp3', github.run_id) ||
       (github.repository == 'Sawmills/opentelemetry-collector-contrib' && 'namespace-profile-sawmills-runner-xlarge' || 'ubuntu-24.04') }}
     needs: [setup-environment]
@@ -415,8 +411,7 @@ jobs:
   correctness-metrics:
     runs-on: >-
       ${{ github.repository == 'Sawmills/opentelemetry-collector-contrib' && vars.RUNNER_PROVIDER == 'runson' &&
-      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
-      github.event_name == 'push' || github.event_name == 'merge_group') &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'merge_group') &&
       format('runs-on={0}/cpu=16/ram=32/family=c8a.4xlarge/image=ubuntu24-full-x64/spot=false/retry=false/ssh=false/extras=s3-cache/volume=100gb:gp3', github.run_id) ||
       (github.repository == 'Sawmills/opentelemetry-collector-contrib' && 'namespace-profile-sawmills-runner-xlarge' || 'ubuntu-24.04') }}
     needs: [setup-environment]
@@ -433,8 +428,7 @@ jobs:
   build-examples:
     runs-on: >-
       ${{ github.repository == 'Sawmills/opentelemetry-collector-contrib' && vars.RUNNER_PROVIDER == 'runson' &&
-      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
-      github.event_name == 'push' || github.event_name == 'merge_group') &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'merge_group') &&
       format('runs-on={0}/cpu=4/ram=8/family=c8a.xlarge/image=ubuntu24-full-x64/spot=false/retry=false/ssh=false/extras=s3-cache/volume=80gb:gp3', github.run_id) ||
       (github.repository == 'Sawmills/opentelemetry-collector-contrib' && 'namespace-profile-sawmills-runner' || 'ubuntu-24.04') }}
     needs: [setup-environment]
