@@ -12,6 +12,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -233,7 +234,11 @@ func newPRWExporter(cfg *Config, set exporter.Settings) (*prwExporter, error) {
 	}
 	if cfg.ClientConfig.Compression == configcompression.TypeZstd {
 		// EncodeAll is safe to share across workers. With a nil writer there is no stream to close.
-		prwe.zstdEncoder, err = zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault))
+		// Bound the encoder pool by request parallelism even on hosts with many CPUs.
+		prwe.zstdEncoder, err = zstd.NewWriter(nil,
+			zstd.WithEncoderLevel(zstd.SpeedDefault),
+			zstd.WithEncoderConcurrency(min(concurrency, runtime.GOMAXPROCS(0))),
+		)
 		if err != nil {
 			return nil, err
 		}
