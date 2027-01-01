@@ -12,16 +12,19 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/cenkalti/backoff/v5"
 	"github.com/golang/snappy"
+	"github.com/klauspost/compress/zstd"
 	remoteapi "github.com/prometheus/client_golang/exp/api/remote"
 	"github.com/prometheus/otlptranslator"
 	"github.com/prometheus/prometheus/prompb"
 	"go.opentelemetry.io/collector/component"
+	"go.opentelemetry.io/collector/config/configcompression"
 	"go.opentelemetry.io/collector/config/confighttp"
 	"go.opentelemetry.io/collector/config/configretry"
 	"go.opentelemetry.io/collector/consumer/consumererror"
@@ -86,11 +89,11 @@ type gogoProto interface {
 }
 
 type buffer struct {
-	protobuf []byte
-	snappy   []byte
+	protobuf   []byte
+	compressed []byte
 }
 
-func (b *buffer) MarshalAndEncode(req gogoProto) ([]byte, error) {
+func (b *buffer) MarshalAndEncode(req gogoProto, encoder *zstd.Encoder) ([]byte, error) {
 	sizePb := req.Size()
 	if sizePb > cap(b.protobuf) {
 		b.protobuf = make([]byte, sizePb)
@@ -102,23 +105,19 @@ func (b *buffer) MarshalAndEncode(req gogoProto) ([]byte, error) {
 	}
 	b.protobuf = b.protobuf[:n]
 
-	// If we don't pass a buffer large enough, Snappy Encode function will not use it and instead will allocate a new buffer.
-	// Manually grow the buffer to make sure Snappy uses it and we can re-use it afterwards.
-	maxCompressedLen := snappy.MaxEncodedLen(len(b.protobuf))
-	if maxCompressedLen > cap(b.snappy) {
-		b.snappy = make([]byte, maxCompressedLen)
+	if encoder != nil {
+		b.compressed = encoder.EncodeAll(b.protobuf, b.compressed[:0])
+	} else {
+		// Snappy checks the destination length for reuse, while EncodeAll appends.
+		b.compressed = snappy.Encode(b.compressed[:cap(b.compressed)], b.protobuf)
 	}
-	b.snappy = b.snappy[:maxCompressedLen]
-	return snappy.Encode(b.snappy, b.protobuf), nil
+	return b.compressed, nil
 }
 
-// A reusable buffer pool for serializing protobufs and compressing them with Snappy.
+// A reusable buffer pool for serializing and compressing protobufs.
 var bufferPool = sync.Pool{
 	New: func() any {
-		return &buffer{
-			protobuf: nil,
-			snappy:   nil,
-		}
+		return &buffer{}
 	},
 }
 
@@ -130,6 +129,8 @@ type prwExporter struct {
 	closeChan           chan struct{}
 	concurrency         int
 	userAgentHeader     string
+	contentEncoding     string
+	zstdEncoder         *zstd.Encoder
 	maxBatchSizeBytes   int
 	clientSettings      *confighttp.ClientConfig
 	settings            component.TelemetrySettings
@@ -178,7 +179,7 @@ func newPRWExporter(cfg *Config, set exporter.Settings) (*prwExporter, error) {
 		return nil, err
 	}
 
-	err = cfg.RemoteWriteProtoMsg.Validate()
+	err = cfg.validateProtocol()
 	if err != nil {
 		return nil, err
 	}
@@ -208,6 +209,7 @@ func newPRWExporter(cfg *Config, set exporter.Settings) (*prwExporter, error) {
 		wg:                  new(sync.WaitGroup),
 		closeChan:           make(chan struct{}),
 		userAgentHeader:     userAgentHeader,
+		contentEncoding:     string(configcompression.TypeSnappy),
 		maxBatchSizeBytes:   cfg.MaxBatchSizeBytes,
 		concurrency:         concurrency,
 		clientSettings:      &cfg.ClientConfig,
@@ -229,6 +231,18 @@ func newPRWExporter(cfg *Config, set exporter.Settings) (*prwExporter, error) {
 		},
 		telemetry:      telemetry,
 		batchStatePool: sync.Pool{New: func() any { return newBatchTimeServicesState() }},
+	}
+	if cfg.ClientConfig.Compression == configcompression.TypeZstd {
+		// EncodeAll is safe to share across workers. With a nil writer there is no stream to close.
+		// Bound the encoder pool by request parallelism even on hosts with many CPUs.
+		prwe.zstdEncoder, err = zstd.NewWriter(nil,
+			zstd.WithEncoderLevel(zstd.SpeedDefault),
+			zstd.WithEncoderConcurrency(min(concurrency, runtime.GOMAXPROCS(0))),
+		)
+		if err != nil {
+			return nil, err
+		}
+		prwe.contentEncoding = string(configcompression.TypeZstd)
 	}
 
 	prwe.settings.Logger.Info("starting prometheus remote write exporter", zap.Any("ProtoMsg", cfg.RemoteWriteProtoMsg))
@@ -368,7 +382,7 @@ func (prwe *prwExporter) handleExport(ctx context.Context, tsMap map[string]*pro
 	return nil
 }
 
-// export sends a Snappy-compressed WriteRequest containing TimeSeries to a remote write endpoint in order
+// export sends compressed WriteRequests to a remote write endpoint.
 func (prwe *prwExporter) export(ctx context.Context, requests []*prompb.WriteRequest) error {
 	input := make(chan *prompb.WriteRequest, len(requests))
 	for _, request := range requests {
@@ -415,7 +429,7 @@ func (prwe *prwExporter) handleRequests(ctx context.Context, input chan *prompb.
 				return errs
 			}
 
-			reqBuf, errMarshal := buf.MarshalAndEncode(request)
+			reqBuf, errMarshal := buf.MarshalAndEncode(request, prwe.zstdEncoder)
 			if errMarshal != nil {
 				return multierr.Append(errs, consumererror.NewPermanent(errMarshal))
 			}
@@ -449,7 +463,8 @@ func (prwe *prwExporter) execute(ctx context.Context, buf []byte) error {
 
 		// Add necessary headers specified by:
 		// https://cortexmetrics.io/docs/apis/#remote-api
-		req.Header.Add("Content-Encoding", "snappy")
+		// The body is already compressed. This header tells confighttp to skip compression.
+		req.Header.Add("Content-Encoding", prwe.contentEncoding)
 		req.Header.Set("User-Agent", prwe.userAgentHeader)
 
 		switch {

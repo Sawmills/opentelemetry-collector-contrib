@@ -22,6 +22,7 @@ import (
 	"go.opentelemetry.io/collector/exporter/exporterhelper"
 
 	"github.com/open-telemetry/opentelemetry-collector-contrib/exporter/prometheusremotewriteexporter/internal/metadata"
+	"github.com/open-telemetry/opentelemetry-collector-contrib/internal/common/testutil"
 	"github.com/open-telemetry/opentelemetry-collector-contrib/pkg/resourcetotelemetry"
 )
 
@@ -99,7 +100,7 @@ func TestLoadConfig(t *testing.T) {
 		},
 		{
 			id:           component.NewIDWithName(metadata.Type, "non_snappy_compression_type"),
-			errorMessage: "compression type must be snappy",
+			errorMessage: `unsupported compression "gzip"`,
 		},
 		{
 			id:           component.NewIDWithName(metadata.Type, "unknown_protobuf_message"),
@@ -124,6 +125,23 @@ func TestLoadConfig(t *testing.T) {
 			assert.Equal(t, tt.expected, cfg)
 		})
 	}
+}
+
+func TestRemoteWriteCompressionValidation(t *testing.T) {
+	cfg := createDefaultConfig().(*Config)
+	cfg.ClientConfig.Compression = "gzip"
+	require.ErrorContains(t, cfg.Validate(), `unsupported compression "gzip"`)
+	cfg.ClientConfig.Compression = "none"
+	require.ErrorContains(t, cfg.Validate(), `unsupported compression "none"`)
+
+	t.Cleanup(testutil.SetFeatureGateForTest(t, enableSendingRW2FeatureGate, true))
+	cfg.RemoteWriteProtoMsg = remoteapi.WriteV2MessageType
+	cfg.ClientConfig.Compression = "zstd"
+	require.ErrorContains(t, cfg.Validate(), "zstd compression is only supported for remote write v1")
+	cfg.ClientConfig.Compression = "snappy"
+	require.NoError(t, cfg.Validate())
+	cfg.ClientConfig.Compression = ""
+	require.NoError(t, cfg.Validate())
 }
 
 func TestDisabledQueue(t *testing.T) {

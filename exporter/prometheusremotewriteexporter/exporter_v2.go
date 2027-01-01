@@ -78,7 +78,7 @@ func (prwe *prwExporter) handleRequestsV2(ctx context.Context, input chan *write
 				return errs
 			}
 
-			reqBuf, errMarshal := buf.MarshalAndEncode(request)
+			reqBuf, errMarshal := buf.MarshalAndEncode(request, nil)
 			if errMarshal != nil {
 				return multierr.Append(errs, errMarshal)
 			}
