@@ -10,6 +10,7 @@ import (
 	remoteapi "github.com/prometheus/client_golang/exp/api/remote"
 	"github.com/prometheus/otlptranslator"
 	"go.opentelemetry.io/collector/component"
+	"go.opentelemetry.io/collector/config/configcompression"
 	"go.opentelemetry.io/collector/config/confighttp"
 	"go.opentelemetry.io/collector/config/configoptional"
 	"go.opentelemetry.io/collector/config/configretry"
@@ -150,12 +151,7 @@ func (cfg *Config) Validate() error {
 		cfg.MaxBatchSizeBytes = 3000000
 	}
 
-	if len(cfg.ClientConfig.Compression) > 0 && cfg.ClientConfig.Compression != "snappy" {
-		return errors.New("compression type must be snappy")
-	}
-
-	err := cfg.RemoteWriteProtoMsg.Validate()
-	if err != nil {
+	if err := cfg.validateProtocol(); err != nil {
 		return err
 	}
 
@@ -164,4 +160,18 @@ func (cfg *Config) Validate() error {
 	}
 
 	return nil
+}
+
+func (cfg *Config) validateProtocol() error {
+	switch cfg.ClientConfig.Compression {
+	case "", configcompression.TypeSnappy:
+		// Snappy is the default for both remote write versions.
+	case configcompression.TypeZstd:
+		if cfg.RemoteWriteProtoMsg == remoteapi.WriteV2MessageType {
+			return errors.New("zstd compression is only supported for remote write v1")
+		}
+	default:
+		return fmt.Errorf("unsupported compression %q, expected snappy or zstd", cfg.ClientConfig.Compression)
+	}
+	return cfg.RemoteWriteProtoMsg.Validate()
 }

@@ -19,6 +19,7 @@ import (
 
 	"github.com/gogo/protobuf/proto"
 	"github.com/golang/snappy"
+	"github.com/klauspost/compress/zstd"
 	remoteapi "github.com/prometheus/client_golang/exp/api/remote"
 	"github.com/prometheus/prometheus/model/value"
 	"github.com/prometheus/prometheus/prompb"
@@ -31,6 +32,8 @@ import (
 	"go.opentelemetry.io/collector/config/configoptional"
 	"go.opentelemetry.io/collector/config/configretry"
 	"go.opentelemetry.io/collector/config/configtls"
+	"go.opentelemetry.io/collector/confmap"
+	"go.opentelemetry.io/collector/confmap/xconfmap"
 	"go.opentelemetry.io/collector/consumer/consumererror"
 	"go.opentelemetry.io/collector/exporter"
 	"go.opentelemetry.io/collector/exporter/exporterhelper"
@@ -339,6 +342,83 @@ func Test_export(t *testing.T) {
 				return
 			}
 			assert.NoError(t, err)
+		})
+	}
+}
+
+func TestRemoteWriteCompression(t *testing.T) {
+	decoder, err := zstd.NewReader(nil)
+	require.NoError(t, err)
+	t.Cleanup(decoder.Close)
+
+	want := []*prompb.WriteRequest{
+		{Timeseries: []prompb.TimeSeries{{
+			Labels:  []prompb.Label{{Name: "__name__", Value: "requests_total"}},
+			Samples: []prompb.Sample{{Value: 42, Timestamp: 1234}},
+		}}},
+		{Timeseries: []prompb.TimeSeries{{
+			Labels:  []prompb.Label{{Name: "__name__", Value: "errors_total"}},
+			Samples: []prompb.Sample{{Value: 1, Timestamp: 5678}},
+		}}},
+		{Metadata: []prompb.MetricMetadata{{Type: prompb.MetricMetadata_COUNTER, MetricFamilyName: "requests_total"}}},
+	}
+	for _, tc := range []struct {
+		name, compression, encoding string
+	}{
+		{"default", "", "snappy"},
+		{"snappy", "snappy", "snappy"},
+		{"zstd", "zstd", "zstd"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var bodies [][]byte
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, []string{tc.encoding}, r.Header.Values("Content-Encoding"))
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				mu.Lock()
+				bodies = append(bodies, body)
+				mu.Unlock()
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			t.Cleanup(server.Close)
+
+			cfg := createDefaultConfig().(*Config)
+			settings := map[string]any{
+				"endpoint":                      server.URL,
+				"max_batch_request_parallelism": 2, // Three requests force at least one worker to reuse its buffer.
+			}
+			if tc.compression != "" {
+				settings["compression"] = tc.compression
+			}
+			require.NoError(t, confmap.NewFromStringMap(settings).Unmarshal(cfg))
+			require.NoError(t, xconfmap.Validate(cfg))
+			exp, err := newPRWExporter(cfg, exportertest.NewNopSettings(metadata.Type))
+			require.NoError(t, err)
+			require.NoError(t, exp.Start(t.Context(), componenttest.NewNopHost()))
+			t.Cleanup(func() { require.NoError(t, exp.Shutdown(t.Context())) })
+			require.NoError(t, exp.export(t.Context(), want))
+
+			// One decompression must yield the original protobuf, even with confighttp enabled.
+			var got []*prompb.WriteRequest
+			mu.Lock()
+			defer mu.Unlock()
+			for _, body := range bodies {
+				var decoded []byte
+				if tc.encoding == "zstd" {
+					decoded, err = decoder.DecodeAll(body, nil)
+				} else {
+					decoded, err = snappy.Decode(nil, body)
+				}
+				require.NoError(t, err)
+				req := &prompb.WriteRequest{}
+				require.NoError(t, req.Unmarshal(decoded))
+				got = append(got, req)
+			}
+			require.ElementsMatch(t, want, got)
 		})
 	}
 }
@@ -1198,9 +1278,10 @@ func TestRetries(t *testing.T) {
 
 			// Create the prwExporter
 			exporter := &prwExporter{
-				endpointURL:    endpointURL,
-				client:         http.DefaultClient,
-				retryOnHTTP429: tt.RetryOnHTTP429,
+				endpointURL:     endpointURL,
+				client:          http.DefaultClient,
+				contentEncoding: "snappy",
+				retryOnHTTP429:  tt.RetryOnHTTP429,
 				retrySettings: configretry.BackOffConfig{
 					Enabled: true,
 				},
@@ -1210,7 +1291,7 @@ func TestRetries(t *testing.T) {
 			buf := bufferPool.Get().(*buffer)
 			defer bufferPool.Put(buf)
 
-			reqBuf, errMarshal := buf.MarshalAndEncode(&prompb.WriteRequest{})
+			reqBuf, errMarshal := buf.MarshalAndEncode(&prompb.WriteRequest{}, nil)
 			if errMarshal != nil {
 				require.NoError(t, errMarshal)
 				return
@@ -1247,10 +1328,11 @@ func benchmarkExecute(b *testing.B, numSample int) {
 
 	// Create the prwExporter
 	exporter := &prwExporter{
-		endpointURL: endpointURL,
-		client:      http.DefaultClient,
-		settings:    testTel.NewTelemetrySettings(),
-		telemetry:   telemetry,
+		endpointURL:     endpointURL,
+		client:          http.DefaultClient,
+		contentEncoding: "snappy",
+		settings:        testTel.NewTelemetrySettings(),
+		telemetry:       telemetry,
 	}
 
 	generateSamples := func(n int) []prompb.Sample {
@@ -1319,7 +1401,7 @@ func benchmarkExecute(b *testing.B, numSample int) {
 
 	for _, req := range reqs {
 		buf := bufferPool.Get().(*buffer)
-		reqBuf, errMarshal := buf.MarshalAndEncode(req)
+		reqBuf, errMarshal := buf.MarshalAndEncode(req, nil)
 		if errMarshal != nil {
 			require.NoError(b, errMarshal)
 			return
