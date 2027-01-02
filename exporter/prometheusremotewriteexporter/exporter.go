@@ -40,6 +40,12 @@ import (
 	"github.com/open-telemetry/opentelemetry-collector-contrib/pkg/translator/prometheusremotewrite"
 )
 
+const (
+	// Two encoders keep parallel requests from queuing on one encoder at typical round-trip times.
+	maxZstdEncoders = 2
+	zstdWindowSize  = 512 << 10
+)
+
 type prwTelemetry interface {
 	recordTranslationFailure(ctx context.Context)
 	recordTranslatedTimeSeries(ctx context.Context, numTS int)
@@ -234,10 +240,13 @@ func newPRWExporter(cfg *Config, set exporter.Settings) (*prwExporter, error) {
 	}
 	if cfg.ClientConfig.Compression == configcompression.TypeZstd {
 		// EncodeAll is safe to share across workers. With a nil writer there is no stream to close.
-		// Bound the encoder pool by request parallelism even on hosts with many CPUs.
+		// Each encoder keeps its window and match tables for the exporter's lifetime. The default 8 MiB
+		// window costs about 18.5 MB per encoder, so cap both the pool and the window.
 		prwe.zstdEncoder, err = zstd.NewWriter(nil,
 			zstd.WithEncoderLevel(zstd.SpeedDefault),
-			zstd.WithEncoderConcurrency(min(concurrency, runtime.GOMAXPROCS(0))),
+			zstd.WithEncoderConcurrency(min(concurrency, runtime.GOMAXPROCS(0), maxZstdEncoders)),
+			zstd.WithLowerEncoderMem(true),
+			zstd.WithWindowSize(zstdWindowSize),
 		)
 		if err != nil {
 			return nil, err
