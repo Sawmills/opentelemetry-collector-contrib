@@ -59,6 +59,7 @@ func TestOCBAddReplacesPreservesRelativePaths(t *testing.T) {
 		"\tgithub.com/example/thirdparty => ../../sawmills-helper",
 		"\tgithub.com/example/remote => github.com/Sawmills/remote",
 		"\tgithub.com/example/versioned => github.com/example/versioned v1.2.3",
+		"\tgithub.com/example/pinned-old v0.20.5 => github.com/example/pinned-old v0.20.6",
 		"\tgithub.com/hamba/avro/v2 => github.com/iskorotkov/avro/v2 v2.33.0",
 		"\tgithub.com/Sawmills/helper => ../../sawmills-helper",
 		")",
@@ -90,6 +91,8 @@ func TestOCBAddReplacesPreservesRelativePaths(t *testing.T) {
 	assertContains(t, content, "github.com/Sawmills/versioned-helper => ../../sawmills-helper")
 	assertContains(t, content, "github.com/example/remote => github.com/Sawmills/remote")
 	assertContains(t, content, "github.com/example/versioned => github.com/example/versioned v1.2.3")
+	// A replace for one version must not pin every other version of the module.
+	assertContains(t, content, "github.com/example/pinned-old v0.20.5 => github.com/example/pinned-old v0.20.6")
 	assertContains(t, content, "github.com/hamba/avro/v2 => github.com/iskorotkov/avro/v2 v2.33.0")
 	assertNotContains(t, content, "github.com/example/thirdparty => ../../sawmills-helper")
 	assertNotContains(t, content, "github.com/example/conflicting =>")
