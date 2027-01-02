@@ -263,7 +263,7 @@ var alpnHTTPVersions = map[string]string{
 // parseHTTPProtocol splits an `httpRequest.protocol` value into `network.protocol.name` and
 // `network.protocol.version`. It understands the "<name>/<version>" form ("HTTP/1.1") and ALPN
 // tokens ("h2"); any other value is kept verbatim (lower-cased) as the protocol name with no
-// version, so an unrecognised protocol string never rejects the whole log entry.
+// version, so an unrecognized protocol string never rejects the whole log entry.
 func parseHTTPProtocol(protocol string) (name, version string) {
 	lower := strings.ToLower(protocol)
 	if v, ok := alpnHTTPVersions[lower]; ok {

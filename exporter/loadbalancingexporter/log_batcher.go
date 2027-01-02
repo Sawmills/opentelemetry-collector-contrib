@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"math/bits"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -704,7 +705,7 @@ func newCompressedLogBatcherChunk(marshaler *plog.ProtoMarshaler, codec *queuePa
 		return compressedLogBatcherChunk{}, err
 	}
 	encoded = append([]byte(nil), encoded...)
-	encoded = encoded[:len(encoded):len(encoded)]
+	encoded = slices.Clip(encoded)
 	sizingMetadata, sizingResources := newCompressedLogBatcherSizing(req.logs, marshaler)
 	return compressedLogBatcherChunk{
 		payload:               encoded,

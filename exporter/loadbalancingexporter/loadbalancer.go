@@ -201,12 +201,12 @@ func (lb *loadBalancer) Start(ctx context.Context, host component.Host) (err err
 			lb.telemetry.Shutdown()
 		}
 	}()
-	if err = lb.registerEndpointStateCallbacks(); err != nil {
+	if err := lb.registerEndpointStateCallbacks(); err != nil {
 		return err
 	}
 	lb.res.onChange(lb.onBackendChanges)
 	lb.host = host
-	if err = lb.res.start(ctx); err != nil {
+	if err := lb.res.start(ctx); err != nil {
 		return err
 	}
 	lb.startEndpointHealthActiveProbeLoop()

@@ -4,6 +4,7 @@
 package loadbalancingexporter // import "github.com/open-telemetry/opentelemetry-collector-contrib/exporter/loadbalancingexporter"
 
 import (
+	"slices"
 	"time"
 
 	"go.opentelemetry.io/collector/pdata/plog"
@@ -20,7 +21,7 @@ func newCentralQueueLogsItem(routingKey []byte, logs plog.Logs, codec *queuePayl
 		return centralQueueItem{}, err
 	}
 	encoded = append([]byte(nil), encoded...)
-	encoded = encoded[:len(encoded):len(encoded)]
+	encoded = slices.Clip(encoded)
 	return centralQueueItem{
 		signal:             signalKindLogs,
 		routingKey:         append([]byte(nil), routingKey...),

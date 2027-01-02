@@ -5,6 +5,7 @@ package loadbalancingexporter
 
 import (
 	"context"
+	"maps"
 	"net"
 	"runtime"
 	"strings"
@@ -106,7 +107,7 @@ func runLogsBackpressureMemoryScenario(t *testing.T) logsBackpressureMemoryResul
 		require.NoError(t, exp.Start(t.Context(), componenttest.NewNopHost()))
 		t.Cleanup(func() {
 			backend.refuse.Store(false)
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
 			defer cancel()
 			require.NoError(t, exp.Shutdown(ctx))
 		})
@@ -171,15 +172,13 @@ func runLogsBackpressureMemoryScenario(t *testing.T) logsBackpressureMemoryResul
 		}
 		require.Positive(t, expected)
 		require.Eventually(t, func() bool { return backend.received.Load() >= expected }, 15*time.Second, 10*time.Millisecond)
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		err := exporters[index].Shutdown(ctx)
 		cancel()
 		require.NoError(t, err, "drain and stop before the final delivery snapshot")
 		backend.mu.Lock()
 		counts := make(map[[2]int]int, len(backend.byRecord))
-		for record, count := range backend.byRecord {
-			counts[record] = count
-		}
+		maps.Copy(counts, backend.byRecord)
 		backend.mu.Unlock()
 		result.expected = append(result.expected, wantRecords)
 		result.delivered = append(result.delivered, counts)
@@ -296,7 +295,7 @@ func (b *memoryTestBackend) Export(ctx context.Context, request plogotlp.ExportR
 	return plogotlp.NewExportResponse(), nil
 }
 
-func (b *memoryTestBackend) TagRPC(ctx context.Context, _ *stats.RPCTagInfo) context.Context {
+func (*memoryTestBackend) TagRPC(ctx context.Context, _ *stats.RPCTagInfo) context.Context {
 	return ctx
 }
 
@@ -309,7 +308,7 @@ func (b *memoryTestBackend) HandleRPC(_ context.Context, event stats.RPCStats) {
 	}
 }
 
-func (b *memoryTestBackend) TagConn(ctx context.Context, _ *stats.ConnTagInfo) context.Context {
+func (*memoryTestBackend) TagConn(ctx context.Context, _ *stats.ConnTagInfo) context.Context {
 	return ctx
 }
 

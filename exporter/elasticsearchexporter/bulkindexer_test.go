@@ -1199,10 +1199,10 @@ func newBenchBulkIndexerConfig(tb testing.TB, compressionLevel int) docappender.
 
 func TestRejectionDiagnosticsFailedAddIsNotAnItemFailure(t *testing.T) {
 	var requests atomic.Int64
-	server := newESTestServerBulkHandlerFunc(t, "", func(w http.ResponseWriter, r *http.Request) {
+	server := newESTestServerBulkHandlerFunc(t, "", func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
 		_, err := io.WriteString(w, `{"items":[{"create":{"status":400,"error":{"type":"mapper_parsing_exception","reason":"failed to parse field [error] of type [text]"}}}]}`)
-		require.NoError(t, err)
+		assert.NoError(t, err)
 	})
 	telemetry := componenttest.NewTelemetry()
 	settings := metadatatest.NewSettings(telemetry)

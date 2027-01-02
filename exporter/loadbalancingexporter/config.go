@@ -121,6 +121,9 @@ func (cfg *Config) Unmarshal(conf *confmap.Conf) error {
 // than configoptional.Optional[exporterhelper.QueueBatchConfig].
 type SendingQueueConfig struct {
 	QueueSettings QueueSettings `mapstructure:"sending_queue"`
+
+	// prevent unkeyed literal initialization
+	_ struct{}
 }
 
 type QueueSettings struct {

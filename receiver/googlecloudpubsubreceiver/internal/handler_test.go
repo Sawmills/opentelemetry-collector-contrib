@@ -27,7 +27,7 @@ import (
 // newPubsubTest spins up an in-memory Pub/Sub (pstest) with one topic and one
 // subscription, returning a connected client that satisfies SubscriberClient.
 // Used by the ack-deadline tests (SAW-12344).
-func newPubsubTest(t *testing.T, ctx context.Context) (*pstest.Server, SubscriberClient) {
+func newPubsubTest(ctx context.Context, t *testing.T) (*pstest.Server, SubscriberClient) {
 	t.Helper()
 	srv := pstest.NewServer()
 	t.Cleanup(func() { _ = srv.Close() })
@@ -52,7 +52,7 @@ func newPubsubTest(t *testing.T, ctx context.Context) (*pstest.Server, Subscribe
 func TestNewHandlerThreadsAckSettings(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	_, client := newPubsubTest(t, ctx)
+	_, client := newPubsubTest(ctx, t)
 	settings := receivertest.NewNopSettings(metadata.Type)
 	telemetryBuilder, _ := metadata.NewTelemetryBuilder(settings.TelemetrySettings)
 
@@ -70,7 +70,7 @@ func TestNewHandlerThreadsAckSettings(t *testing.T) {
 func TestNewHandlerFallsBackToDefaults(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	_, client := newPubsubTest(t, ctx)
+	_, client := newPubsubTest(ctx, t)
 	settings := receivertest.NewNopSettings(metadata.Type)
 	telemetryBuilder, _ := metadata.NewTelemetryBuilder(settings.TelemetrySettings)
 
@@ -88,7 +88,7 @@ func TestNewHandlerFallsBackToDefaults(t *testing.T) {
 func TestHandlerAcksPublishedMessage(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	srv, client := newPubsubTest(t, ctx)
+	srv, client := newPubsubTest(ctx, t)
 	settings := receivertest.NewNopSettings(metadata.Type)
 	telemetryBuilder, _ := metadata.NewTelemetryBuilder(settings.TelemetrySettings)
 

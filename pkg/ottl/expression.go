@@ -959,14 +959,15 @@ func newStandardStringLikeGetter[K any](getter Getter[K]) (StringLikeGetter[K], 
 		Getter: getter.Get,
 	}
 	var g StringLikeGetter[K] = standard
-	if custom, ok := getter.(customStringLikeGetter[K]); ok {
+	switch typed := getter.(type) {
+	case customStringLikeGetter[K]:
 		g = standardStringLikeGetterWithCustom[K]{
-			custom:   custom,
+			custom:   typed,
 			standard: standard,
 		}
-	} else if pcommonValue, ok := getter.(pcommonValueGetter[K]); ok {
+	case pcommonValueGetter[K]:
 		g = standardStringLikeGetterWithPcommonValue[K]{
-			getter:   pcommonValue,
+			getter:   typed,
 			standard: standard,
 		}
 	}

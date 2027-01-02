@@ -62,7 +62,7 @@ func (a *Aggregator[K]) Aggregate(
 		if err != nil {
 			return err
 		}
-		return a.aggregateValueCount(md, resAttrs, srcAttrs, val, count)
+		a.aggregateValueCount(md, resAttrs, srcAttrs, val, count)
 	case pmetric.MetricTypeHistogram:
 		val, count, err := getValueCount(
 			ctx, tCtx,
@@ -73,7 +73,7 @@ func (a *Aggregator[K]) Aggregate(
 		if err != nil {
 			return err
 		}
-		return a.aggregateValueCount(md, resAttrs, srcAttrs, val, count)
+		a.aggregateValueCount(md, resAttrs, srcAttrs, val, count)
 	case pmetric.MetricTypeSum:
 		raw, err := md.Sum.Value.Eval(ctx, tCtx)
 		if err != nil {
@@ -81,9 +81,9 @@ func (a *Aggregator[K]) Aggregate(
 		}
 		switch v := raw.(type) {
 		case int64:
-			return a.aggregateInt(md, resAttrs, srcAttrs, v)
+			a.aggregateInt(md, resAttrs, srcAttrs, v)
 		case float64:
-			return a.aggregateDouble(md, resAttrs, srcAttrs, v)
+			a.aggregateDouble(md, resAttrs, srcAttrs, v)
 		default:
 			return fmt.Errorf(
 				"failed to parse sum OTTL value of type %T into int64 or float64: %v",
@@ -104,7 +104,7 @@ func (a *Aggregator[K]) Aggregate(
 		}
 		switch v := raw.(type) {
 		case int64, float64:
-			return a.aggregateGauge(md, resAttrs, srcAttrs, v)
+			a.aggregateGauge(md, resAttrs, srcAttrs, v)
 		default:
 			return fmt.Errorf(
 				"failed to parse gauge OTTL value of type %T into int64 or float64: %v",
@@ -197,7 +197,7 @@ func (a *Aggregator[K]) aggregateInt(
 	md model.MetricDef[K],
 	resAttrs, srcAttrs pcommon.Map,
 	v int64,
-) error {
+) {
 	resID := a.getResourceID(resAttrs)
 	attrID := xhash.MapHash(srcAttrs)
 	if _, ok := a.sums[md.Key]; !ok {
@@ -210,14 +210,13 @@ func (a *Aggregator[K]) aggregateInt(
 		a.sums[md.Key][resID][attrID] = newSumDP(srcAttrs, false)
 	}
 	a.sums[md.Key][resID][attrID].AggregateInt(v)
-	return nil
 }
 
 func (a *Aggregator[K]) aggregateDouble(
 	md model.MetricDef[K],
 	resAttrs, srcAttrs pcommon.Map,
 	v float64,
-) error {
+) {
 	resID := a.getResourceID(resAttrs)
 	attrID := xhash.MapHash(srcAttrs)
 	if _, ok := a.sums[md.Key]; !ok {
@@ -230,14 +229,13 @@ func (a *Aggregator[K]) aggregateDouble(
 		a.sums[md.Key][resID][attrID] = newSumDP(srcAttrs, true)
 	}
 	a.sums[md.Key][resID][attrID].AggregateDouble(v)
-	return nil
 }
 
 func (a *Aggregator[K]) aggregateGauge(
 	md model.MetricDef[K],
 	resAttrs, srcAttrs pcommon.Map,
 	v any,
-) error {
+) {
 	resID := a.getResourceID(resAttrs)
 	attrID := xhash.MapHash(srcAttrs)
 	if _, ok := a.gauges[md.Key]; !ok {
@@ -250,17 +248,16 @@ func (a *Aggregator[K]) aggregateGauge(
 		a.gauges[md.Key][resID][attrID] = newGaugeDP(srcAttrs)
 	}
 	a.gauges[md.Key][resID][attrID].Aggregate(v)
-	return nil
 }
 
 func (a *Aggregator[K]) aggregateValueCount(
 	md model.MetricDef[K],
 	resAttrs, srcAttrs pcommon.Map,
 	value float64, count int64,
-) error {
+) {
 	if count == 0 {
 		// Nothing to record as count is zero
-		return nil
+		return
 	}
 	resID := a.getResourceID(resAttrs)
 	attrID := xhash.MapHash(srcAttrs)
@@ -274,7 +271,6 @@ func (a *Aggregator[K]) aggregateValueCount(
 		a.valueCounts[md.Key][resID][attrID] = newValueCountDP(md, srcAttrs)
 	}
 	a.valueCounts[md.Key][resID][attrID].Aggregate(value, count)
-	return nil
 }
 
 func (a *Aggregator[K]) getResourceID(resourceAttrs pcommon.Map) [16]byte {

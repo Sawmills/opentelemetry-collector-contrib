@@ -80,17 +80,13 @@ func newTestClientFromConfig(t *testing.T, conf Config) testUploaderClient {
 func credentialAccessKey(authHeader string) string {
 	const credentialPrefix = "Credential" + "="
 
-	start := strings.Index(authHeader, credentialPrefix)
-	if start < 0 {
+	_, credential, ok := strings.Cut(authHeader, credentialPrefix)
+	if !ok {
 		return ""
 	}
 
-	credential := authHeader[start+len(credentialPrefix):]
-	if end := strings.Index(credential, "/"); end >= 0 {
-		return credential[:end]
-	}
-
-	return credential
+	accessKey, _, _ := strings.Cut(credential, "/")
+	return accessKey
 }
 
 func TestUploaderOptions_LegacyAuthAndSSE(t *testing.T) {

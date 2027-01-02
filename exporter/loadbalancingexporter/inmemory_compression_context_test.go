@@ -70,7 +70,7 @@ func TestInMemoryCompressionRequiresContextPersistence(t *testing.T) {
 				exp, err = factory.CreateTraces(t.Context(), settings, cfg)
 			}
 			if exp != nil {
-				t.Cleanup(func() { require.NoError(t, exp.Shutdown(context.Background())) })
+				t.Cleanup(func() { require.NoError(t, exp.Shutdown(context.WithoutCancel(t.Context()))) })
 			}
 			if !gateRegistered {
 				require.NoError(t, err)
@@ -124,7 +124,7 @@ func TestInMemoryCompressionPreservesClientMetadata(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, exp.Start(ctx, queueContextHost{authID: &queueContextAuth{}}))
 			defer func() {
-				shutdown, stop := context.WithTimeout(context.Background(), 5*time.Second)
+				shutdown, stop := context.WithTimeout(t.Context(), 5*time.Second)
 				defer stop()
 				require.NoError(t, exp.Shutdown(shutdown))
 			}()

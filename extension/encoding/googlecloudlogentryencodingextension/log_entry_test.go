@@ -211,7 +211,7 @@ func TestHandleHTTPRequestField(t *testing.T) {
 			},
 		},
 		{
-			// An unrecognised protocol string must never reject the whole log entry.
+			// An unrecognized protocol string must never reject the whole log entry.
 			name: "protocol with trailing slash is kept raw",
 			request: &httpRequest{
 				Protocol: "invalid/",

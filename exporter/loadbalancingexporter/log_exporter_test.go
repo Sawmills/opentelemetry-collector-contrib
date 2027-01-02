@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math/rand/v2"
 	"net"
 	"strconv"
 	"strings"
@@ -4615,14 +4614,6 @@ func randomLogs() plog.Logs {
 
 func simpleLogs() plog.Logs {
 	return simpleLogWithID(pcommon.TraceID([16]byte{1, 2, 3, 4}))
-}
-
-func randomServiceLogs() plog.Logs {
-	return simpleLogWithServiceName(fmt.Sprintf("svc-%d", rand.IntN(10)))
-}
-
-func simpleServiceLogs() plog.Logs {
-	return simpleLogWithServiceName("test-svc")
 }
 
 func twoEndpointLogConfig() *Config {
