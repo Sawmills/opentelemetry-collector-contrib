@@ -316,7 +316,8 @@ func splitMetricByAttributes[K any](
 				pmetric.NewNumberDataPoint,
 				func(src, dest pmetric.NumberDataPoint) {
 					src.CopyTo(dest)
-				})
+				},
+			)
 			if newDataPoints.Len() > 0 {
 				newMetric := metrics.AppendEmpty()
 				generatedMetrics.mark(iteration, metrics.Len()-1)
@@ -336,7 +337,8 @@ func splitMetricByAttributes[K any](
 				pmetric.NewNumberDataPoint,
 				func(src, dest pmetric.NumberDataPoint) {
 					src.CopyTo(dest)
-				})
+				},
+			)
 			if newDataPoints.Len() > 0 {
 				groupByStartTime := sum.AggregationTemporality() == pmetric.AggregationTemporalityDelta
 				grouped := groupNumberDataPoints(newDataPoints, groupByStartTime)
@@ -358,7 +360,8 @@ func splitMetricByAttributes[K any](
 				pmetric.NewHistogramDataPoint,
 				func(src, dest pmetric.HistogramDataPoint) {
 					src.CopyTo(dest)
-				})
+				},
+			)
 			if newDataPoints.Len() > 0 {
 				newMetric := metrics.AppendEmpty()
 				generatedMetrics.mark(iteration, metrics.Len()-1)
@@ -378,7 +381,8 @@ func splitMetricByAttributes[K any](
 				pmetric.NewExponentialHistogramDataPoint,
 				func(src, dest pmetric.ExponentialHistogramDataPoint) {
 					src.CopyTo(dest)
-				})
+				},
+			)
 			if newDataPoints.Len() > 0 {
 				newMetric := metrics.AppendEmpty()
 				generatedMetrics.mark(iteration, metrics.Len()-1)
@@ -398,7 +402,8 @@ func splitMetricByAttributes[K any](
 				pmetric.NewSummaryDataPoint,
 				func(src, dest pmetric.SummaryDataPoint) {
 					src.CopyTo(dest)
-				})
+				},
+			)
 			if newDataPoints.Len() > 0 {
 				newMetric := metrics.AppendEmpty()
 				generatedMetrics.mark(iteration, metrics.Len()-1)

@@ -69,7 +69,6 @@ documents in that request once. HTTP retries are not counted separately.
 The cumulative sum is reported with the configured exporter identifier
 and resets when the exporter process restarts.
 
-
 | Unit | Metric Type | Value Type | Monotonic | Stability |
 | ---- | ----------- | ---------- | --------- | --------- |
 | 1 | Sum | Int | true | Alpha |
@@ -88,7 +87,6 @@ Counts each confirmed terminal failed bulk item once. Accepted items,
 intermediate document retries and unconfirmed request failures are excluded.
 Unknown attribution remains explicit; source and type are unknown after
 document retries whose retained positions cannot be proven.
-
 
 | Unit | Metric Type | Value Type | Monotonic | Stability |
 | ---- | ----------- | ---------- | --------- | --------- |

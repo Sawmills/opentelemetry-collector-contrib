@@ -238,8 +238,10 @@ func measureInMemoryQueueCompression(t *testing.T, compress bool) queueCompressi
 		peer.mu.Lock()
 		received := len(peer.received)
 		peer.mu.Unlock()
-		return [6]int64{time.Since(drainStarted).Milliseconds(), int64(received), queueCompressionSize(t, reader),
-			peer.attempts.Load(), peer.canceled.Load(), errorLogs.Load()}
+		return [6]int64{
+			time.Since(drainStarted).Milliseconds(), int64(received), queueCompressionSize(t, reader),
+			peer.attempts.Load(), peer.canceled.Load(), errorLogs.Load(),
+		}
 	}
 	history = append(history, observe())
 	recoverBackend()

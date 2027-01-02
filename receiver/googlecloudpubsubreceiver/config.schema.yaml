@@ -12,11 +12,11 @@ $defs:
         type: integer
         x-customType: int64
       stream_ack_deadline:
-        description: The ack deadline to use for the Pub/Sub stream.
+        description: The ack deadline to use for the Pub/Sub stream. Zero means use ack_deadline_seconds.
         type: string
         format: duration
       trigger_ack_batch_duration:
-        description: The maximum duration the acknowledgement loop waits before sending the acknowledgements.
+        description: The maximum duration the acknowledgement loop waits before sending the acknowledgements. Zero means use ack_batch_wait.
         type: string
         format: duration
 type: object
@@ -42,6 +42,7 @@ properties:
     description: Override of the Pubsub Endpoint, leave empty for the default endpoint
     type: string
   flow_control:
+    description: FlowControlConfig tunes the Pub/Sub stream flow control. When set, stream_ack_deadline and trigger_ack_batch_duration take precedence over ack_deadline_seconds and ack_batch_wait.
     $ref: flow_control_config
   ignore_encoding_error:
     description: Ignore errors when the configured encoder fails to decoding a PubSub messages

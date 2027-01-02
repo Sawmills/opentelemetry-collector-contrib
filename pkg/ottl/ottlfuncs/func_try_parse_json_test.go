@@ -49,7 +49,8 @@ func TestTryParseJSONReturnsNilForInvalidOrNonStringInput(t *testing.T) {
 		`{not json}`, `{"message":`, `{"message":"synthetic"}}`,
 		`{"message":"synthetic"}]`, `{"message":"synthetic"} trailing`,
 		`{"number":1e10000}`, "", "plain text", "null", "true", "42", `"scalar"`,
-		nil, int64(42), true, map[string]any{"message": "synthetic"},
+		nil, int64(42), true,
+		map[string]any{"message": "synthetic"},
 	} {
 		getter := ottl.StandardStringGetter[any]{Getter: func(context.Context, any) (any, error) { return value, nil }}
 		result, err := evaluateTryParseJSON(t.Context(), getter)

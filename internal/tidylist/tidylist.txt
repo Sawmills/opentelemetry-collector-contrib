@@ -95,6 +95,7 @@ pkg/batchpersignal
 pkg/kafka/topic
 exporter/kafkaexporter
 internal/exp/metrics
+extension/storage/filestorage
 exporter/loadbalancingexporter
 exporter/logicmonitorexporter
 exporter/logzioexporter
@@ -187,9 +188,8 @@ extension/sdnotifyextension
 extension/sigv4authextension
 extension/solarwindsapmsettingsextension
 extension/storage/dbstorage
-extension/storage/inmemorystorage
-extension/storage/filestorage
 extension/storage
+extension/storage/inmemorystorage
 extension/storage/redisstorageextension
 extension/tailstorage/pebbletailstorageextension
 extension/tailstorage/pebbletailstorageextension/integrationtest

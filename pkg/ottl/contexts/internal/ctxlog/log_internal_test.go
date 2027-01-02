@@ -53,7 +53,6 @@ func TestBodyGetPcommonValueInvalidatesMutableBodyCache(t *testing.T) {
 	ctx.SetCachedBodyString("cached")
 
 	value, found, err := (bodyGetSetter[*compileTimeTestContext]{}).GetPcommonValue(t.Context(), ctx)
-
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +70,6 @@ func TestBodyGetPcommonValuePreservesScalarBodyCache(t *testing.T) {
 	ctx.SetCachedBodyString("cached")
 
 	value, found, err := (bodyGetSetter[*compileTimeTestContext]{}).GetPcommonValue(t.Context(), ctx)
-
 	if err != nil {
 		t.Fatal(err)
 	}
