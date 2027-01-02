@@ -4,6 +4,7 @@
 package prometheusreceiver // import "github.com/open-telemetry/opentelemetry-collector-contrib/receiver/prometheusreceiver"
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/goccy/go-yaml"
 	commonconfig "github.com/prometheus/common/config"
@@ -19,10 +21,10 @@ import (
 	"github.com/prometheus/prometheus/discovery/kubernetes"
 	"github.com/prometheus/prometheus/discovery/targetgroup"
 	"github.com/prometheus/prometheus/model/relabel"
-	"go.opentelemetry.io/collector/config/confighttp"
 	"go.opentelemetry.io/collector/config/configoptional"
 	"go.opentelemetry.io/collector/confmap"
 
+	"github.com/open-telemetry/opentelemetry-collector-contrib/receiver/prometheusreceiver/internal/apiserver"
 	"github.com/open-telemetry/opentelemetry-collector-contrib/receiver/prometheusreceiver/internal/targetallocator"
 )
 
@@ -40,7 +42,21 @@ type Config struct {
 	//  APIServer has the settings to enable the receiver to host the Prometheus API
 	// server in agent mode. This allows the user to call the endpoint to get
 	// the config, service discovery, and targets for debugging purposes.
-	APIServer APIServer `mapstructure:"api_server"`
+	APIServer apiserver.Config `mapstructure:"api_server"`
+
+	// ScrapeOnShutdown enables a final scrape before the receiver closes.
+	//
+	// NOTE: This final scrape ignores the configured scrape interval.
+	ScrapeOnShutdown bool `mapstructure:"scrape_on_shutdown"`
+
+	// DiscoveryReloadOnStartup enables discovering targets immediately on start up as opposed
+	// to waiting for the configured interval before initializing the scrape pools.
+	DiscoveryReloadOnStartup bool `mapstructure:"discovery_reload_on_startup"`
+
+	// InitialScrapeOffset adds a fixed delay before the initial scrape of targets.
+	// This duration is applied on top of the receiver's internal load balancing offset.
+	// It avoids readiness races and backend rate limits immediately after startup.
+	InitialScrapeOffset time.Duration `mapstructure:"initial_scrape_offset"`
 
 	// For testing only.
 	ignoreMetadata bool
@@ -56,10 +72,6 @@ func (cfg *Config) Validate() error {
 	if err := cfg.validateCreatedPreservation(); err != nil {
 		return err
 	}
-	if err := cfg.APIServer.Validate(); err != nil {
-		return fmt.Errorf("invalid API server configuration settings: %w", err)
-	}
-
 	return nil
 }
 
@@ -241,7 +253,15 @@ func reloadPromConfig(dst *PromConfig, src any) error {
 	yamlOut, err := yaml.MarshalWithOptions(
 		src,
 		yaml.CustomMarshaler(func(s commonconfig.Secret) ([]byte, error) {
-			return yaml.Marshal(string(s))
+			return json.Marshal(string(s))
+		}),
+		// URL.MarshalYAML redacts the password, so emit the full URL instead.
+		yaml.CustomMarshaler(marshalUnredactedURL),
+		yaml.CustomMarshaler(func(u *commonconfig.URL) ([]byte, error) {
+			if u == nil {
+				return []byte("null"), nil
+			}
+			return marshalUnredactedURL(*u)
 		}),
 	)
 	if err != nil {
@@ -255,6 +275,13 @@ func reloadPromConfig(dst *PromConfig, src any) error {
 	copyStaticConfig((*PromConfig)(newCfg), src)
 	*dst = PromConfig(*newCfg)
 	return nil
+}
+
+func marshalUnredactedURL(u commonconfig.URL) ([]byte, error) {
+	if u.URL == nil {
+		return []byte("null"), nil
+	}
+	return json.Marshal(u.String())
 }
 
 func validateHTTPClientConfig(cfg *commonconfig.HTTPClientConfig) error {
@@ -286,22 +313,5 @@ func checkTLSConfig(tlsConfig commonconfig.TLSConfig) error {
 	if err := checkFile(tlsConfig.KeyFile); err != nil {
 		return fmt.Errorf("error checking client key file %q: %w", tlsConfig.KeyFile, err)
 	}
-	return nil
-}
-
-type APIServer struct {
-	Enabled      bool                    `mapstructure:"enabled"`
-	ServerConfig confighttp.ServerConfig `mapstructure:"server_config"`
-}
-
-func (cfg *APIServer) Validate() error {
-	if !cfg.Enabled {
-		return nil
-	}
-
-	if cfg.ServerConfig.NetAddr.Endpoint == "" {
-		return errors.New("if api_server is enabled, it requires a non-empty server_config endpoint")
-	}
-
 	return nil
 }

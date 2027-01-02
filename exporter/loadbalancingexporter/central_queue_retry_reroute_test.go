@@ -49,7 +49,7 @@ func TestLogsCentralQueueRetryEscapesFailedHomeUnderFailOpen(t *testing.T) {
 		}), nil
 	})
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 100*time.Millisecond)
 		defer cancel()
 		require.NoError(t, p.Shutdown(ctx))
 	})
@@ -98,7 +98,7 @@ func TestLogsCentralQueueFailOpenHonorsRerouteCap(t *testing.T) {
 			})
 			require.NoError(t, exp.Start(t.Context(), componenttest.NewNopHost()))
 			t.Cleanup(func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+				ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 100*time.Millisecond)
 				defer cancel()
 				require.Error(t, exp.Shutdown(ctx), "undeliverable accepted work must report its forced shutdown")
 			})
@@ -162,7 +162,7 @@ func TestLogsCentralQueueRetrySkipsKnownFailedAlternateWithinCap(t *testing.T) {
 	})
 	require.NoError(t, exp.Start(t.Context(), componenttest.NewNopHost()))
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 100*time.Millisecond)
 		defer cancel()
 		require.NoError(t, exp.Shutdown(ctx))
 	})

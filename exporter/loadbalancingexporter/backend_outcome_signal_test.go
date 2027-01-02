@@ -20,7 +20,7 @@ func TestLogBackendOutcomeIdentifiesSignal(t *testing.T) {
 		return newMockLogsExporter(func(context.Context, plog.Logs) error { return nil }), nil
 	})
 	require.NoError(t, exp.Start(t.Context(), componenttest.NewNopHost()))
-	t.Cleanup(func() { require.NoError(t, exp.Shutdown(context.Background())) })
+	t.Cleanup(func() { require.NoError(t, exp.Shutdown(context.WithoutCancel(t.Context()))) })
 	require.NoError(t, exp.ConsumeLogs(t.Context(), simpleLogs()))
 	metric, err := reader.GetMetric("otelcol_loadbalancer_backend_outcome")
 	require.NoError(t, err)

@@ -16,6 +16,7 @@ import (
 	"go.opentelemetry.io/collector/exporter/exporterhelper"
 	"go.opentelemetry.io/collector/exporter/exporterhelper/xexporterhelper"
 	"go.opentelemetry.io/collector/exporter/otlpexporter"
+	"go.opentelemetry.io/collector/exporter/xexporter"
 	"go.opentelemetry.io/collector/featuregate"
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
 	tracenoop "go.opentelemetry.io/otel/trace/noop"
@@ -32,12 +33,13 @@ const (
 
 // NewFactory creates a factory for the exporter.
 func NewFactory() exporter.Factory {
-	return exporter.NewFactory(
+	return xexporter.NewFactory(
 		metadata.Type,
 		createDefaultConfig,
-		exporter.WithTraces(createTracesExporter, metadata.TracesStability),
-		exporter.WithLogs(createLogsExporter, metadata.LogsStability),
-		exporter.WithMetrics(createMetricsExporter, metadata.MetricsStability),
+		xexporter.WithTraces(createTracesExporter, metadata.TracesStability),
+		xexporter.WithLogs(createLogsExporter, metadata.LogsStability),
+		xexporter.WithMetrics(createMetricsExporter, metadata.MetricsStability),
+		xexporter.WithDeprecatedTypeAlias(metadata.DeprecatedType),
 	)
 }
 
@@ -52,10 +54,10 @@ func createDefaultConfig() component.Config {
 		Protocol: Protocol{
 			OTLP: *otlpDefaultCfg,
 		},
-		QueueSettings: QueueSettings{
+		SendingQueueConfig: SendingQueueConfig{QueueSettings: QueueSettings{
 			QueueConfig:        configoptional.None[exporterhelper.QueueBatchConfig](),
 			PayloadCompression: QueuePayloadCompressionNone,
-		},
+		}},
 		CentralQueue: CentralQueueConfig{
 			Enabled:                      false,
 			MaxRetryAge:                  defaultCentralQueueMaxRetryAge,
@@ -159,7 +161,7 @@ func buildExporterResilienceOptions(
 			options = append(options, exporterhelper.WithQueueBatchInMemoryEncoding(true))
 		}
 	}
-	if cfg.Enabled {
+	if cfg.BackOffConfig.Enabled {
 		options = append(options, exporterhelper.WithRetry(cfg.BackOffConfig))
 	}
 
@@ -270,7 +272,8 @@ func validateInMemoryCompressionContext(cfg *Config) error {
 		}
 	})
 	if gate == nil {
-		return fmt.Errorf("cannot validate sending_queue.compress_in_memory: feature gate %s is not registered", persistRequestContextGateID)
+		// Newer exporterhelper releases removed the gate and always persist request context.
+		return nil
 	}
 	if !gate.IsEnabled() {
 		return fmt.Errorf("sending_queue.compress_in_memory requires the %s feature gate to be enabled", persistRequestContextGateID)

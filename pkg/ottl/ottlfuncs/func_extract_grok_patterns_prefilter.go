@@ -80,8 +80,8 @@ func expandGrokPrefilterPattern(pattern string, defs map[string]string, depth in
 }
 
 func grokPrefilterPatternName(expr string) string {
-	if idx := strings.IndexByte(expr, ':'); idx >= 0 {
-		return expr[:idx]
+	if before, _, ok := strings.Cut(expr, ":"); ok {
+		return before
 	}
 	return expr
 }

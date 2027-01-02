@@ -8,9 +8,12 @@ import (
 	"fmt"
 	"time"
 
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/config/configcompression"
+	"go.opentelemetry.io/collector/config/configopaque"
 	"go.opentelemetry.io/collector/config/configoptional"
+	"go.opentelemetry.io/collector/config/configretry"
 	"go.opentelemetry.io/collector/exporter/exporterhelper"
 	"go.uber.org/multierr"
 
@@ -34,6 +37,9 @@ const (
 // S3UploaderConfig contains aws s3 uploader related config to controls things
 // like bucket, prefix, batching, connections, retries, etc.
 type S3UploaderConfig struct {
+	AccessKey configopaque.String `mapstructure:"access_key"`
+	SecretKey configopaque.String `mapstructure:"secret_key"`
+
 	Region string `mapstructure:"region"`
 	// S3Bucket is the bucket name to be uploaded to.
 	S3Bucket string `mapstructure:"s3_bucket"`
@@ -128,7 +134,9 @@ type RouteByAttribute struct {
 // Config contains the main configuration options for the s3 exporter
 type Config struct {
 	// ArchiveRecovery retains one encoded archive in memory until upload succeeds.
-	ArchiveRecovery bool                                                     `mapstructure:"archive_recovery"`
+	ArchiveRecovery bool                      `mapstructure:"archive_recovery"`
+	BackOffConfig   configretry.BackOffConfig `mapstructure:"retry_on_failure"`
+
 	QueueSettings   configoptional.Optional[exporterhelper.QueueBatchConfig] `mapstructure:"sending_queue"`
 	TimeoutSettings exporterhelper.TimeoutConfig                             `mapstructure:",squash"` // squash ensures fields are correctly decoded in embedded struct.
 	S3Uploader      S3UploaderConfig                                         `mapstructure:"s3uploader"`
@@ -195,23 +203,15 @@ func (c *Config) Validate() error {
 			errs = multierr.Append(errs, errors.New("archive_recovery requires an enabled in-memory sending_queue with wait_for_result and block_on_overflow disabled"))
 		}
 	}
-	validStorageClasses := map[string]bool{
-		"STANDARD":            true,
-		"STANDARD_IA":         true,
-		"ONEZONE_IA":          true,
-		"INTELLIGENT_TIERING": true,
-		"GLACIER":             true,
-		"DEEP_ARCHIVE":        true,
+
+	validStorageClasses := make(map[s3types.StorageClass]bool)
+	for _, sc := range s3types.StorageClassStandard.Values() {
+		validStorageClasses[sc] = true
 	}
 
-	validACLs := map[string]bool{
-		"private":                   true,
-		"public-read":               true,
-		"public-read-write":         true,
-		"authenticated-read":        true,
-		"aws-exec-read":             true,
-		"bucket-owner-read":         true,
-		"bucket-owner-full-control": true,
+	validACLs := make(map[s3types.ObjectCannedACL]bool)
+	for _, acl := range s3types.ObjectCannedACLPrivate.Values() {
+		validACLs[acl] = true
 	}
 
 	validUniqueKeyFuncs := map[string]bool{
@@ -239,11 +239,11 @@ func (c *Config) Validate() error {
 		}
 	}
 
-	if !validStorageClasses[c.S3Uploader.StorageClass] {
+	if !validStorageClasses[s3types.StorageClass(c.S3Uploader.StorageClass)] {
 		errs = multierr.Append(errs, errors.New("invalid StorageClass"))
 	}
 
-	if c.S3Uploader.ACL != "" && !validACLs[c.S3Uploader.ACL] {
+	if c.S3Uploader.ACL != "" && !validACLs[s3types.ObjectCannedACL(c.S3Uploader.ACL)] {
 		errs = multierr.Append(errs, errors.New("invalid ACL"))
 	}
 
@@ -260,6 +260,12 @@ func (c *Config) Validate() error {
 
 	if c.S3Uploader.UniqueKeyFuncName != "" && !validUniqueKeyFuncs[c.S3Uploader.UniqueKeyFuncName] {
 		errs = multierr.Append(errs, errors.New("invalid UniqueKeyFuncName"))
+	}
+
+	if (c.S3Uploader.AccessKey == "") != (c.S3Uploader.SecretKey == "") {
+		errs = multierr.Append(errs, errors.New("both access_key and secret_key must either be set together or left empty"))
+	} else if c.S3Uploader.AccessKey != "" && c.S3Uploader.RoleArn != "" {
+		errs = multierr.Append(errs, errors.New("cannot use both static credentials (access_key/secret_key) and role_arn"))
 	}
 	return errs
 }

@@ -1,6 +1,6 @@
 change_type: enhancement
 
-component: exporter/loadbalancing
+component: exporter/load_balancing
 
 note: Avoid per-record allocation when hashing central queue routing keys into dynamic lanes.
 

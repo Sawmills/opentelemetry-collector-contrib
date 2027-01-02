@@ -63,7 +63,7 @@ func newQueueRoutingTransportExporter(t *testing.T, endpoints []string) exporter
 	exp, err := factory.CreateLogs(t.Context(), settings, cfg)
 	require.NoError(t, err)
 	require.NoError(t, exp.Start(t.Context(), componenttest.NewNopHost()))
-	t.Cleanup(func() { _ = exp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = exp.Shutdown(context.WithoutCancel(t.Context())) })
 	return exp
 }
 

@@ -66,13 +66,13 @@ func runRejectionResponseFixtureWithFactory(t *testing.T, logs plog.Logs, respon
 	var mu sync.Mutex
 	var requests []string
 	var requestQueries []string
-	server := newESTestServerBulkHandlerFunc(t, func(w http.ResponseWriter, r *http.Request) {
+	server := newESTestServerBulkHandlerFunc(t, "", func(w http.ResponseWriter, r *http.Request) {
 		var reader io.Reader = r.Body
 		if r.Header.Get("Content-Encoding") == "gzip" {
 			gz, err := gzip.NewReader(r.Body)
 			if err != nil {
 				t.Error(err)
-				w.WriteHeader(500)
+				w.WriteHeader(http.StatusInternalServerError)
 				return
 			}
 			defer gz.Close()
@@ -81,7 +81,7 @@ func runRejectionResponseFixtureWithFactory(t *testing.T, logs plog.Logs, respon
 		data, err := io.ReadAll(reader)
 		if err != nil {
 			t.Error(err)
-			w.WriteHeader(500)
+			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
 		mu.Lock()
@@ -91,7 +91,7 @@ func runRejectionResponseFixtureWithFactory(t *testing.T, logs plog.Logs, respon
 		mu.Unlock()
 		if position >= len(responses) {
 			t.Error("unexpected extra bulk request")
-			w.WriteHeader(500)
+			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
 		response := responses[position]
@@ -230,7 +230,7 @@ func TestRejectionResponsePrivacyAndCoverage(t *testing.T) {
 		{name: "opensearch_header", response: `{"items":[{"create":{"status":400,"error":{"type":"document_parsing_exception","reason":"failed to parse field [error] of type [text] in document with id 'SYNTHETIC-ID'. Preview of field's value: 'SYNTHETIC-SECRET'"}}}]}`, wantStatus: "400", wantField: "error", wantExpected: "text", wantKind: "map", wantSource: "log"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			result := runRejectionResponseFixture(t, oneRejectionLog(), []rejectionHTTPResponse{{body: test.response}}, func(config *Config) { config.PreserveErrorReason = !test.strip })
+			result := runRejectionResponseFixture(t, oneRejectionLog(), []rejectionHTTPResponse{{body: test.response}}, func(config *Config) { config.TelemetrySettings.PreserveErrorReason = !test.strip })
 			require.NoError(t, result.err)
 			require.Equal(t, int64(1), result.failed)
 			require.Len(t, result.points, 1)
@@ -250,9 +250,10 @@ func TestRejectionResponseEmptyKeyMapHasUnknownProvenance(t *testing.T) {
 			rl := logs.ResourceLogs().At(0)
 			sl := rl.ScopeLogs().At(0)
 			attrs := sl.LogRecords().At(0).Attributes()
-			if source == "resource" {
+			switch source {
+			case "resource":
 				attrs = rl.Resource().Attributes()
-			} else if source == "scope" {
+			case "scope":
 				attrs = sl.Scope().Attributes()
 			}
 			attrs.PutEmptyMap("").PutEmptyMap("").PutStr("error", "synthetic flattened contributor")
@@ -559,8 +560,7 @@ func TestRejectionResponseConcurrentSessionsStayIsolated(t *testing.T) {
 		errorsCh := make(chan error, count)
 		start := make(chan struct{})
 		for range count {
-			wg.Add(1)
-			go func() { defer wg.Done(); <-start; errorsCh <- exp.ConsumeLogs(ctx, logs) }()
+			wg.Go(func() { <-start; errorsCh <- exp.ConsumeLogs(ctx, logs) })
 		}
 		close(start)
 		wg.Wait()
@@ -655,6 +655,6 @@ func TestRejectionResponseDoesNotEmitRequestIdentifiers(t *testing.T) {
 	require.NoError(t, result.err)
 	require.Len(t, result.points, 1)
 	assertRejectionTuple(t, result.points[0], "400", "error", "text", "map", "log", 1)
-	require.Greater(t, result.existingExemplars, 0, "control: sampled request context reaches existing counter exemplars")
+	require.Positive(t, result.existingExemplars, "control: sampled request context reaches existing counter exemplars")
 	require.Empty(t, result.points[0].Exemplars, "diagnostics must not emit request trace/span IDs through exemplars")
 }

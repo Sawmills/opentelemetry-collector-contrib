@@ -1,5 +1,5 @@
 change_type: enhancement
-component: exporter/loadbalancing
+component: exporter/load_balancing
 note: Discover central queue load-balancer peers through DNS without Kubernetes API permissions.
 issues: [155]
 subtext: |

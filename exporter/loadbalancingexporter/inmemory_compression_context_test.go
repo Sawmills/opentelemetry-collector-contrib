@@ -25,7 +25,9 @@ import (
 	"github.com/open-telemetry/opentelemetry-collector-contrib/exporter/loadbalancingexporter/internal/metadata"
 )
 
-func setQueueContextGate(t *testing.T, enabled bool) {
+// setQueueContextGate reports whether the context-persistence gate exists.
+// Newer exporterhelper releases removed it and always persist request context.
+func setQueueContextGate(t *testing.T, enabled bool) bool {
 	t.Helper()
 	found := false
 	previous := false
@@ -35,15 +37,18 @@ func setQueueContextGate(t *testing.T, enabled bool) {
 			previous = g.IsEnabled()
 		}
 	})
-	require.True(t, found, "the pinned helper must register the context-persistence gate")
+	if !found {
+		return false
+	}
 	require.NoError(t, featuregate.GlobalRegistry().Set("exporter.PersistRequestContext", enabled))
 	t.Cleanup(func() {
 		require.NoError(t, featuregate.GlobalRegistry().Set("exporter.PersistRequestContext", previous))
 	})
+	return true
 }
 
 func TestInMemoryCompressionRequiresContextPersistence(t *testing.T) {
-	setQueueContextGate(t, false)
+	gateRegistered := setQueueContextGate(t, false)
 	for _, signal := range []string{"logs", "metrics", "traces"} {
 		t.Run(signal, func(t *testing.T) {
 			factory := NewFactory()
@@ -65,7 +70,12 @@ func TestInMemoryCompressionRequiresContextPersistence(t *testing.T) {
 				exp, err = factory.CreateTraces(t.Context(), settings, cfg)
 			}
 			if exp != nil {
-				t.Cleanup(func() { require.NoError(t, exp.Shutdown(context.Background())) })
+				t.Cleanup(func() { require.NoError(t, exp.Shutdown(context.WithoutCancel(t.Context()))) })
+			}
+			if !gateRegistered {
+				require.NoError(t, err)
+				require.NotNil(t, exp)
+				return
 			}
 			require.ErrorContains(t, err, "sending_queue.compress_in_memory requires the exporter.PersistRequestContext feature gate to be enabled")
 			require.Nil(t, exp)
@@ -114,7 +124,7 @@ func TestInMemoryCompressionPreservesClientMetadata(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, exp.Start(ctx, queueContextHost{authID: &queueContextAuth{}}))
 			defer func() {
-				shutdown, stop := context.WithTimeout(context.Background(), 5*time.Second)
+				shutdown, stop := context.WithTimeout(t.Context(), 5*time.Second)
 				defer stop()
 				require.NoError(t, exp.Shutdown(shutdown))
 			}()

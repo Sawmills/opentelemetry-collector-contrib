@@ -102,7 +102,7 @@ func (s *syncBulkIndexer) repairRejectedItems(ctx context.Context, stat docappen
 	defer diagnostics.end()
 	// Rejected retry responses may quote the preserved value. Keep payloads out
 	// of both logs and returned errors; emit only a fixed failure reason below.
-	repaired, err := flushBulkIndexer(ctx, retry, s.flushTimeout, s.metadataKeys, s.telemetryBuilder, zap.NewNop(), nil, s.getErrorHintFunc, s.exporterID, &diagnostics)
+	repaired, err := flushBulkIndexer(ctx, retry, s.retryConfig.RetryOnStatus, s.metadataKeys, s.telemetryBuilder, zap.NewNop(), nil, s.getErrorHintFunc, s.exporterID, &diagnostics, s.suppressConflictErrors, config.PopulateIndexStats)
 	if err != nil {
 		s.telemetryBuilder.ElasticsearchMappingRepairUnconfirmed.Add(ctx, 1, attrs)
 		return s.mappingRepairFailure("request_unconfirmed", attempted)

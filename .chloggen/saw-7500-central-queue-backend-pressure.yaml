@@ -1,6 +1,6 @@
 change_type: bug_fix
 
-component: exporter/loadbalancing
+component: exporter/load_balancing
 
 note: Keep central queue drain concurrency from collapsing on isolated backend failures in large backend sets.
 

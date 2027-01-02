@@ -21,8 +21,8 @@ import (
 	"github.com/open-telemetry/opentelemetry-collector-contrib/pkg/ottl"
 	"github.com/open-telemetry/opentelemetry-collector-contrib/pkg/ottl/contexts/ottldatapoint"
 	"github.com/open-telemetry/opentelemetry-collector-contrib/pkg/ottl/contexts/ottllog"
-	"github.com/open-telemetry/opentelemetry-collector-contrib/pkg/ottl/contexts/ottlprofile"
 	"github.com/open-telemetry/opentelemetry-collector-contrib/pkg/ottl/contexts/ottlspan"
+	"github.com/open-telemetry/opentelemetry-collector-contrib/pkg/ottl/contexts/xprofile/ottlprofile"
 )
 
 type signalToMetrics struct {
@@ -74,7 +74,7 @@ func (sm *signalToMetrics) ConsumeTraces(ctx context.Context, td ptrace.Traces) 
 					if !md.MatchAttributes(spanAttrs) {
 						continue
 					}
-					tCtx := ottlspan.NewTransformContextPtr(resourceSpan, scopeSpan, span)
+					tCtx := ottlspan.NewTransformContext(resourceSpan, scopeSpan, span)
 					resolvedAttrs, err := md.ResolveAttributes(ctx, tCtx)
 					if err != nil {
 						tCtx.Close()
@@ -155,24 +155,13 @@ func (sm *signalToMetrics) ConsumeMetrics(ctx context.Context, m pmetric.Metrics
 						if !md.MatchAttributes(dpAttrs) {
 							return nil
 						}
-						tCtx := ottldatapoint.NewTransformContextPtr(resourceMetric, scopeMetric, metric, dp)
+						tCtx := ottldatapoint.NewTransformContext(resourceMetric, scopeMetric, metric, dp)
 						defer tCtx.Close()
 						resolvedAttrs, err := md.ResolveAttributes(ctx, tCtx)
 						if err != nil {
 							return fmt.Errorf("failed to resolve attributes: %w", err)
 						}
 						attrID := md.ComputeAttributesHash(dpAttrs, resolvedAttrs)
-
-						if len(resAttrsCache) == 0 {
-							resAttrsCache = make([]pcommon.Map, len(sm.dpMetricDefs))
-						}
-						if resAttrsCache[mdIdx] == (pcommon.Map{}) {
-							resolvedResAttrs, resErr := md.ResolveIncludeResourceAttributes(ctx, tCtx)
-							if resErr != nil {
-								return fmt.Errorf("failed to resolve resource attributes: %w", resErr)
-							}
-							resAttrsCache[mdIdx] = md.FilterResourceAttributes(resourceAttrs, resolvedResAttrs, sm.collectorInstanceInfo)
-						}
 
 						if md.Conditions != nil {
 							var match bool
@@ -185,6 +174,18 @@ func (sm *signalToMetrics) ConsumeMetrics(ctx context.Context, m pmetric.Metrics
 								return nil
 							}
 						}
+
+						if len(resAttrsCache) == 0 {
+							resAttrsCache = make([]pcommon.Map, len(sm.dpMetricDefs))
+						}
+						if resAttrsCache[mdIdx] == (pcommon.Map{}) {
+							resolvedResAttrs, resErr := md.ResolveIncludeResourceAttributes(ctx, tCtx)
+							if resErr != nil {
+								return fmt.Errorf("failed to resolve resource attributes: %w", resErr)
+							}
+							resAttrsCache[mdIdx] = md.FilterResourceAttributes(resourceAttrs, resolvedResAttrs, sm.collectorInstanceInfo)
+						}
+
 						filterAttrs := func() (pcommon.Map, error) {
 							return md.FilterAttributes(dpAttrs, resolvedAttrs), nil
 						}
@@ -269,7 +270,7 @@ func (sm *signalToMetrics) ConsumeLogs(ctx context.Context, logs plog.Logs) erro
 					if !md.MatchAttributes(logAttrs) {
 						continue
 					}
-					tCtx := ottllog.NewTransformContextPtr(resourceLog, scopeLog, log)
+					tCtx := ottllog.NewTransformContext(resourceLog, scopeLog, log)
 					resolvedAttrs, err := md.ResolveAttributes(ctx, tCtx)
 					if err != nil {
 						tCtx.Close()
@@ -345,12 +346,15 @@ func (sm *signalToMetrics) ConsumeProfiles(ctx context.Context, profiles pprofil
 
 			for k := 0; k < scopeProfile.Profiles().Len(); k++ {
 				profile := scopeProfile.Profiles().At(k)
-				profileAttrs := pprofile.FromAttributeIndices(profiles.Dictionary().AttributeTable(), profile, profiles.Dictionary())
+				profileAttrs, err := pprofile.FromAttributeIndices(profiles.Dictionary().AttributeTable(), profile, profiles.Dictionary())
+				if err != nil {
+					return fmt.Errorf("failed to get profile attributes: %w", err)
+				}
 				for mdIdx, md := range sm.profileMetricDefs {
 					if !md.MatchAttributes(profileAttrs) {
 						continue
 					}
-					tCtx := ottlprofile.NewTransformContextPtr(resourceProfile, scopeProfile, profile, profiles.Dictionary())
+					tCtx := ottlprofile.NewTransformContext(resourceProfile, scopeProfile, profile, profiles.Dictionary())
 					resolvedAttrs, err := md.ResolveAttributes(ctx, tCtx)
 					if err != nil {
 						tCtx.Close()

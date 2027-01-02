@@ -72,7 +72,7 @@ func BenchmarkContainsBodyStringGetter(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for b.Loop() {
-				tc := ottllog.NewTransformContextPtr(rl, sl, lr)
+				tc := ottllog.NewTransformContext(rl, sl, lr)
 				var err error
 				bodyStringConditionResult, err = condition.Eval(ctx, tc)
 				tc.Close()

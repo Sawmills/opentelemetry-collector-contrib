@@ -73,11 +73,11 @@ func TestLogExporterWithCompressedInMemoryQueueStartsWithoutStorageExtension(t *
 		Resolver: ResolverSettings{
 			Static: configoptional.Some(StaticResolver{Hostnames: []string{"endpoint-1"}}),
 		},
-		QueueSettings: QueueSettings{
+		SendingQueueConfig: SendingQueueConfig{QueueSettings: QueueSettings{
 			QueueConfig:        configoptional.Some(queueCfg),
 			PayloadCompression: QueuePayloadCompressionZstd,
 			CompressInMemory:   true,
-		},
+		}},
 	}
 
 	exp, err := factory.CreateLogs(t.Context(), creationParams, cfg)
@@ -317,6 +317,7 @@ func TestBuildExporterResilienceOptions(t *testing.T) {
 		o := []exporterhelper.Option{}
 		cfg := createDefaultConfig().(*Config)
 		cfg.TimeoutSettings = exporterhelper.NewDefaultTimeoutConfig()
+		cfg.QueueSettings.QueueConfig = configoptional.None[exporterhelper.QueueBatchConfig]()
 
 		assert.Len(t, buildExporterResilienceOptions(o, cfg, nil, newSettings()), 1)
 	})

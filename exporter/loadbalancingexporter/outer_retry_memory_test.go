@@ -5,6 +5,7 @@ package loadbalancingexporter
 
 import (
 	"context"
+	"maps"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -74,12 +75,12 @@ func measureOuterRetryMemory(t *testing.T, retryEnabled bool) outerRetryMemoryRe
 	cfg.Protocol.OTLP.QueueConfig = configoptional.None[exporterhelper.QueueBatchConfig]()
 	cfg.Protocol.OTLP.RetryConfig.Enabled = false
 	cfg.BackOffConfig = configretry.NewDefaultBackOffConfig()
-	cfg.Enabled = retryEnabled
-	cfg.InitialInterval = 100 * time.Millisecond
-	cfg.MaxInterval = 100 * time.Millisecond
-	cfg.Multiplier = 1
-	cfg.RandomizationFactor = 0
-	cfg.MaxElapsedTime = 15 * time.Second
+	cfg.BackOffConfig.Enabled = retryEnabled
+	cfg.BackOffConfig.InitialInterval = 100 * time.Millisecond
+	cfg.BackOffConfig.MaxInterval = 100 * time.Millisecond
+	cfg.BackOffConfig.Multiplier = 1
+	cfg.BackOffConfig.RandomizationFactor = 0
+	cfg.BackOffConfig.MaxElapsedTime = 15 * time.Second
 	cfg.CentralQueue.Enabled = true
 	cfg.CentralQueue.MaxCompressedBytes = 32 << 10
 	cfg.CentralQueue.MaxInflightUncompressedBytes = 1 << 20
@@ -95,7 +96,7 @@ func measureOuterRetryMemory(t *testing.T, retryEnabled bool) outerRetryMemoryRe
 	t.Cleanup(func() {
 		backend.refuse.Store(false)
 		cancel()
-		shutdownCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		shutdownCtx, stop := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
 		defer stop()
 		require.NoError(t, exp.Shutdown(shutdownCtx))
 	})
@@ -164,15 +165,13 @@ func measureOuterRetryMemory(t *testing.T, retryEnabled bool) outerRetryMemoryRe
 	}
 	require.Positive(t, result.admitted)
 	require.Eventually(t, func() bool { return backend.received.Load() == int64(result.admitted*records) }, 15*time.Second, 10*time.Millisecond)
-	shutdownCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	shutdownCtx, stop := context.WithTimeout(t.Context(), 5*time.Second)
 	err = exp.Shutdown(shutdownCtx)
 	stop()
 	require.NoError(t, err)
 	backend.mu.Lock()
 	got := make(map[[2]int]int, len(backend.byRecord))
-	for identity, count := range backend.byRecord {
-		got[identity] = count
-	}
+	maps.Copy(got, backend.byRecord)
 	backend.mu.Unlock()
 	require.Equal(t, want, got, "every admitted record must arrive exactly once; rejected requests must not arrive")
 	return result

@@ -46,8 +46,9 @@ func otelMetricTypeToPromMetricType(otelMetric pmetric.Metric) prompb.MetricMeta
 	return prompb.MetricMetadata_UNKNOWN
 }
 
-func OtelMetricsToMetadata(md pmetric.Metrics, addMetricSuffixes bool, namespace string) ([]*prompb.MetricMetadata, error) {
-	return OtelMetricsToMetadataWithSettings(md, Settings{AddMetricSuffixes: addMetricSuffixes, Namespace: namespace})
+// OtelMetricsToMetadata translates remote-write v1 metadata using settings.
+func OtelMetricsToMetadata(md pmetric.Metrics, settings Settings) ([]*prompb.MetricMetadata, error) {
+	return OtelMetricsToMetadataWithSettings(md, settings)
 }
 
 // OtelMetricsToMetadataWithSettings translates remote-write v1 metadata and
@@ -67,7 +68,7 @@ func OtelMetricsToMetadataWithSettings(md pmetric.Metrics, settings Settings) ([
 	}
 
 	metricNamer := settings.metricNamer()
-	unitNamer := otlptranslator.UnitNamer{}
+	unitNamer := settings.unitNamer()
 	metadata := make([]*prompb.MetricMetadata, 0, metadataLength)
 	var errs error
 	for i := 0; i < resourceMetricsSlice.Len(); i++ {

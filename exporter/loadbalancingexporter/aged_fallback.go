@@ -13,7 +13,6 @@ import (
 	"go.opentelemetry.io/collector/config/configmiddleware"
 	"go.opentelemetry.io/collector/config/configoptional"
 	"go.opentelemetry.io/collector/confmap"
-	"go.opentelemetry.io/collector/confmap/xconfmap"
 	"go.opentelemetry.io/collector/exporter"
 	"go.opentelemetry.io/collector/exporter/exporterhelper"
 	"go.opentelemetry.io/collector/exporter/otlpexporter"
@@ -42,7 +41,7 @@ func (e *logExporterImp) startFallback(ctx context.Context, host component.Host)
 	if err := confmap.NewFromStringMap(e.fallbackConfig).Unmarshal(cfg); err != nil {
 		return fmt.Errorf("central_queue.fallback_config: %w", err)
 	}
-	if err := xconfmap.Validate(cfg); err != nil {
+	if err := confmap.Validate(cfg); err != nil {
 		return fmt.Errorf("central_queue.fallback_config: %w", err)
 	}
 	switch otlp := cfg.(type) {

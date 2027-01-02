@@ -322,6 +322,8 @@ func TestArchiveRecoveryRejectsUnsafeQueues(t *testing.T) {
 			if mode != "disabled" {
 				cfg.QueueSettings = configoptional.Some(queue)
 			} else {
+				// The default queue is enabled, so disable it explicitly.
+				cfg.QueueSettings = configoptional.None[exporterhelper.QueueBatchConfig]()
 				require.False(t, cfg.QueueSettings.HasValue())
 			}
 			require.ErrorContains(t, cfg.Validate(), "archive_recovery requires")

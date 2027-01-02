@@ -1,6 +1,6 @@
 change_type: bug_fix
 
-component: exporter/loadbalancing
+component: exporter/load_balancing
 
 note: Clear stale backend state metrics when DNS endpoints are removed.
 

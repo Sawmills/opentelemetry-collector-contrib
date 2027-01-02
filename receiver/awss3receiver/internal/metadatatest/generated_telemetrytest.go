@@ -16,7 +16,7 @@ import (
 
 func NewSettings(tt *componenttest.Telemetry) receiver.Settings {
 	set := receivertest.NewNopSettings(receivertest.NopType)
-	set.ID = component.NewID(component.MustNewType("awss3"))
+	set.ID = component.NewID(component.MustNewType("aws_s3"))
 	set.TelemetrySettings = tt.NewTelemetrySettings()
 	return set
 }

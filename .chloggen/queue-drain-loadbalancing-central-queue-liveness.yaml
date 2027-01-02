@@ -1,5 +1,5 @@
 change_type: bug_fix
-component: exporter/loadbalancing
+component: exporter/load_balancing
 note: Keep central queue dispatch responsive during backend churn.
 issues: [66]
 subtext: |-

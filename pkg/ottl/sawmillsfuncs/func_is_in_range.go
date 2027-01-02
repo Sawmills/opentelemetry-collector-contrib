@@ -67,12 +67,12 @@ func getRequiredRangeFloat[K any](
 	getter ottl.FloatLikeGetter[K],
 	name string,
 ) (float64, error) {
-	value, err := getter.Get(ctx, tCtx)
+	value, ok, err := getter.Get(ctx, tCtx)
 	if err != nil {
 		return 0, fmt.Errorf("%s must be a number", name)
 	}
-	if value == nil {
+	if !ok {
 		return 0, fmt.Errorf("%s value is nil", name)
 	}
-	return *value, nil
+	return value, nil
 }

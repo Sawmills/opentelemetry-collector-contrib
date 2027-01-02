@@ -210,9 +210,10 @@ func drainLaneFailureBodies(t *testing.T, exporter *logExporterImp) []string {
 	for exporter.centralQueue.len() > 0 {
 		lease, err := exporter.centralQueue.lease(ctx)
 		require.NoError(t, err)
-		for _, item := range lease.window.items {
+		for i := range lease.window.items {
+			item := &lease.window.items[i]
 			require.Equal(t, "healthy", exporter.loadBalancer.ring.endpointFor(item.routingKey))
-			logs, decodeErr := decodeCentralQueueLogsItem(item, exporter.centralCodec)
+			logs, decodeErr := decodeCentralQueueLogsItem(*item, exporter.centralCodec)
 			require.NoError(t, decodeErr)
 			for _, rl := range logs.ResourceLogs().All() {
 				for _, sl := range rl.ScopeLogs().All() {

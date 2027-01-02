@@ -1,4 +1,4 @@
 change_type: enhancement
-component: exporter/prometheusremotewrite
+component: exporter/prometheus_remote_write
 note: Add opt-in zstd compression for remote write v1 receivers that support it. Snappy remains the default.
 issues: [189]

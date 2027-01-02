@@ -6,6 +6,8 @@ package rabbitmq
 import (
 	"context"
 	"crypto/tls"
+	"errors"
+	"net"
 	"runtime"
 	"sync"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	amqp "github.com/rabbitmq/amqp091-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 )
 
@@ -91,7 +94,7 @@ func TestDialConfig(t *testing.T) {
 	config := DialConfig{
 		URL:               "amqp://guest:guest@localhost:5672/",
 		Vhost:             "/",
-		Auth:              &amqp.PlainAuth{Username: "guest", Password: "guest"},
+		Auth:              func() amqp.Authentication { return &amqp.PlainAuth{Username: "guest", Password: "guest"} },
 		ConnectionTimeout: 10 * time.Second,
 		Heartbeat:         10 * time.Second,
 		TLS:               &tls.Config{},
@@ -116,6 +119,7 @@ func TestReconnectIfUnhealthy(t *testing.T) {
 		config: amqp.Config{
 			Vhost: "/",
 		},
+		authFactory: func() amqp.Authentication { return &amqp.PlainAuth{Username: "guest", Password: "guest"} },
 	}
 
 	connection.connectionErrors <- &amqp.Error{
@@ -131,6 +135,29 @@ func TestReconnectIfUnhealthy(t *testing.T) {
 	} else {
 		assert.ErrorContains(t, err, "connect: connection refused")
 	}
+}
+
+// amqp091-go clears the password of the mechanism it used after a successful
+// handshake, so every dial must start from a freshly built mechanism.
+func TestConnectKeepsCredentialsAcrossDials(t *testing.T) {
+	dialErr := errors.New("dial refused")
+	holder := &connectionHolder{
+		logger: zap.NewNop(),
+		url:    "amqp://localhost:5672/",
+		config: amqp.Config{
+			Dial: func(string, string) (net.Conn, error) { return nil, dialErr },
+		},
+		authFactory: func() amqp.Authentication { return &amqp.PlainAuth{Username: "user", Password: "secret"} },
+	}
+
+	require.ErrorIs(t, holder.connect(), dialErr)
+	first := holder.config.SASL[0].(*amqp.PlainAuth)
+	first.Password = ""
+
+	require.ErrorIs(t, holder.connect(), dialErr)
+	second := holder.config.SASL[0].(*amqp.PlainAuth)
+	assert.NotSame(t, first, second)
+	assert.Equal(t, "secret", second.Password)
 }
 
 func TestIsConnected(t *testing.T) {
@@ -187,23 +214,4 @@ func TestPublishWithDeferredConfirmWithContext(t *testing.T) {
 
 	mockChan.AssertExpectations(t)
 	mockDefConf.AssertExpectations(t)
-}
-
-func TestDialConfigKeepsCredentialsAcrossDials(t *testing.T) {
-	holder := &connectionHolder{
-		config: amqp.Config{SASL: []amqp.Authentication{
-			&amqp.PlainAuth{Username: "user", Password: "secret"},
-			&amqp.AMQPlainAuth{Username: "user", Password: "secret"},
-		}},
-	}
-
-	first := holder.dialConfig()
-	// amqp091-go clears the password of the used mechanism after a successful handshake.
-	first.SASL[0].(*amqp.PlainAuth).Password = ""
-	first.SASL[1].(*amqp.AMQPlainAuth).Password = ""
-
-	second := holder.dialConfig()
-	assert.Equal(t, "secret", second.SASL[0].(*amqp.PlainAuth).Password)
-	assert.Equal(t, "secret", second.SASL[1].(*amqp.AMQPlainAuth).Password)
-	assert.Equal(t, "secret", holder.config.SASL[0].(*amqp.PlainAuth).Password)
 }

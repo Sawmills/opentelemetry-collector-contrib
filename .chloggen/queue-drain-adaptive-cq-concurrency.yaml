@@ -1,6 +1,6 @@
 change_type: bug_fix
 
-component: exporter/loadbalancing
+component: exporter/load_balancing
 
 note: Bound central queue drain concurrency by queue demand, ready backend capacity, active load balancer replicas, and backend pressure.
 

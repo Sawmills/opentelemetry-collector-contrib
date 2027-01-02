@@ -11,9 +11,9 @@ import (
 )
 
 const (
-	maxPositions     uint32 = 36000 // 360 degrees with two decimal places
-	defaultWeight    int    = 100   // the number of points in the ring for each entry. For better results, it should be greater than 100.
-	linearProbeLimit int    = 10    // The number of times to probe ahead in the hash ring if there is a collision while constructing the hash ring
+	maxPositions     uint32 = 131071 // the number of positions in the ring
+	defaultWeight    int    = 200    // the number of points in the ring for each entry
+	linearProbeLimit int    = 10     // The number of times to probe ahead in the hash ring if there is a collision while constructing the hash ring
 )
 
 // position represents a specific angle in the ring.
@@ -23,6 +23,12 @@ type position uint32
 // ringItem connects a specific angle in the ring with a specific endpoint.
 type ringItem struct {
 	pos      position
+	endpoint string
+}
+
+type ringCandidate struct {
+	pos      position
+	hash     uint32
 	endpoint string
 }
 
@@ -116,13 +122,23 @@ func bsearch(pos position, left, right []ringItem) ringItem {
 
 // positionFor calculates all the positions in the ring based. The numPoints indicates how many positions to calculate.
 // The slice length of the result matches the numPoints.
-func positionsFor(endpoint string, numPoints int) []position {
-	res := make([]position, 0, numPoints)
+func positionsFor(endpoint string, numPoints int) []ringCandidate {
+	return positionsForWithMaxPositions(endpoint, numPoints, maxPositions)
+}
+
+func positionsForWithMaxPositions(endpoint string, numPoints int, maxPositions uint32) []ringCandidate {
+	res := make([]ringCandidate, 0, numPoints)
 	var buf [4]byte
+	// Hashing endpoint then the index incrementally equals hashing their concatenation.
 	endpointHash := crc32.Update(0, crc32.IEEETable, []byte(endpoint))
 	for i := range numPoints {
 		binary.LittleEndian.PutUint32(buf[:], uint32(i))
-		res = append(res, position(crc32.Update(endpointHash, crc32.IEEETable, buf[:])%maxPositions))
+		hash := crc32.Update(endpointHash, crc32.IEEETable, buf[:])
+		res = append(res, ringCandidate{
+			pos:      position(hash % maxPositions),
+			hash:     hash,
+			endpoint: endpoint,
+		})
 	}
 
 	return res
@@ -130,37 +146,49 @@ func positionsFor(endpoint string, numPoints int) []position {
 
 // positionsForEndpoints calculates all the positions for all the given endpoints
 func positionsForEndpoints(endpoints []string, weight int) []ringItem {
-	capacity := min(len(endpoints)*weight, int(maxPositions))
-	items := make([]ringItem, 0, capacity)
-	positions := make(map[position]struct{}, capacity)
-	var buf [4]byte
+	return positionsForEndpointsWithOptions(endpoints, weight, maxPositions, linearProbeLimit)
+}
+
+func positionsForEndpointsWithOptions(endpoints []string, weight int, maxPositions uint32, probeLimit int) []ringItem {
+	candidates := make([]ringCandidate, 0, len(endpoints)*weight)
 	for _, endpoint := range endpoints {
-		endpointHash := crc32.Update(0, crc32.IEEETable, []byte(endpoint))
-		// for this initial implementation, we don't allow endpoints to have custom weights
-		for i := range weight {
-			binary.LittleEndian.PutUint32(buf[:], uint32(i))
-			pos := position(crc32.Update(endpointHash, crc32.IEEETable, buf[:]) % maxPositions)
-			// if this position is occupied already, look ahead in the array for a free position
-			actualPos := pos
-			positionsProbed := 0
-			_, occupied := positions[actualPos]
-			for occupied && positionsProbed < linearProbeLimit {
-				actualPos = (actualPos + 1) % position(maxPositions)
-				positionsProbed++
-				_, occupied = positions[actualPos]
-			}
-			if positionsProbed >= linearProbeLimit {
-				continue // Not able to find a free spot; skip this item
-			}
+		candidates = append(candidates, positionsForWithMaxPositions(endpoint, weight, maxPositions)...)
+	}
 
-			positions[actualPos] = struct{}{}
-
-			item := ringItem{
-				pos:      actualPos,
-				endpoint: endpoint,
-			}
-			items = append(items, item)
+	// Sorting before probing makes collision resolution independent of endpoint order.
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].pos != candidates[j].pos {
+			return candidates[i].pos < candidates[j].pos
 		}
+		if candidates[i].hash != candidates[j].hash {
+			return candidates[i].hash < candidates[j].hash
+		}
+		return candidates[i].endpoint < candidates[j].endpoint
+	})
+
+	capacity := min(len(candidates), int(maxPositions))
+	items := make([]ringItem, 0, capacity)
+	positions := make(map[position]struct{}, capacity) // tracking the used positions
+	for _, candidate := range candidates {
+		// if this position is occupied already, look ahead in the array for a free position
+		actualPos := candidate.pos
+		positionsProbed := 0
+		_, occupied := positions[actualPos]
+		for occupied && positionsProbed < probeLimit {
+			actualPos = (actualPos + 1) % position(maxPositions)
+			positionsProbed++
+			_, occupied = positions[actualPos]
+		}
+		if positionsProbed >= probeLimit {
+			continue // Not able to find a free spot; skip this item
+		}
+
+		positions[actualPos] = struct{}{}
+
+		items = append(items, ringItem{
+			pos:      actualPos,
+			endpoint: candidate.endpoint,
+		})
 	}
 
 	sort.Slice(items, func(i, j int) bool {

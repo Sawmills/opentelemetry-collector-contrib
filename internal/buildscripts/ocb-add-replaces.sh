@@ -88,11 +88,12 @@ for go_mod in sorted(repo.rglob("go.mod")):
 
         rhs_parts = rhs.split()
         if len(rhs_parts) == 2:
-            version_replaces.setdefault(lhs_module, set()).add(rhs)
+            # Keep a version on the left: that replace applies to that version only.
+            version_replaces.setdefault(" ".join(lhs.split()), set()).add(rhs)
 
-for lhs_module, replacements in version_replaces.items():
+for lhs, replacements in version_replaces.items():
     if len(replacements) == 1:
-        replaces.add(f"{lhs_module} => {next(iter(replacements))}")
+        replaces.add(f"{lhs} => {next(iter(replacements))}")
 
 for replace in sorted(replaces):
     print(f"  - {replace}")

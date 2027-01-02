@@ -1,5 +1,5 @@
 change_type: enhancement
-component: exporter/loadbalancing
+component: exporter/load_balancing
 note: Coalesce compressed central queue payloads by backend lane before dispatch.
 issues: [59]
 subtext: |-

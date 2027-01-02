@@ -26,11 +26,11 @@ import (
 )
 
 const (
-	// fallbackStreamAckDeadlineSeconds and fallbackAckBatchWait preserve the receiver's historical
+	// fallbackStreamAckDeadline and fallbackAckBatchWait preserve the receiver's historical
 	// behavior when NewHandler is called with non-positive values (e.g. a direct caller that does
 	// not thread the config through).
-	fallbackStreamAckDeadlineSeconds int32 = 60
-	fallbackAckBatchWait                   = 10 * time.Second
+	fallbackStreamAckDeadline = 60 * time.Second
+	fallbackAckBatchWait      = 10 * time.Second
 )
 
 type StreamHandler struct {
@@ -50,10 +50,9 @@ type StreamHandler struct {
 	handlerWaitGroup sync.WaitGroup
 	settings         receiver.Settings
 	telemetryBuilder *metadata.TelemetryBuilder
-	// time that acknowledge loop waits before acknowledging messages
-	ackBatchWait time.Duration
-	// StreamAckDeadlineSeconds requested on the StreamingPull stream
-	streamAckDeadlineSeconds int32
+
+	// flow control settings, like max durations, counts and triggers
+	flowControlConfig *FlowControlConfig
 
 	isRunning    atomic.Bool
 	retryAttempt int
@@ -73,25 +72,28 @@ func NewHandler(
 	client SubscriberClient,
 	clientID string,
 	subscription string,
-	ackDeadlineSeconds int32,
-	ackBatchWait time.Duration,
+	config *FlowControlConfig,
 	callback func(ctx context.Context, message *pubsubpb.ReceivedMessage) error,
 ) (*StreamHandler, error) {
-	if ackDeadlineSeconds <= 0 {
-		ackDeadlineSeconds = fallbackStreamAckDeadlineSeconds
+	// Non-positive values fall back to the historical defaults so direct callers are not surprised.
+	fc := NewDefaultFlowControlConfig()
+	if config != nil {
+		*fc = *config
 	}
-	if ackBatchWait <= 0 {
-		ackBatchWait = fallbackAckBatchWait
+	if fc.StreamAckDeadline <= 0 {
+		fc.StreamAckDeadline = fallbackStreamAckDeadline
+	}
+	if fc.TriggerAckBatchDuration <= 0 {
+		fc.TriggerAckBatchDuration = fallbackAckBatchWait
 	}
 	handler := StreamHandler{
-		settings:                 settings,
-		telemetryBuilder:         telemetryBuilder,
-		client:                   client,
-		clientID:                 clientID,
-		subscription:             subscription,
-		pushMessage:              callback,
-		ackBatchWait:             ackBatchWait,
-		streamAckDeadlineSeconds: ackDeadlineSeconds,
+		settings:          settings,
+		telemetryBuilder:  telemetryBuilder,
+		client:            client,
+		clientID:          clientID,
+		subscription:      subscription,
+		pushMessage:       callback,
+		flowControlConfig: fc,
 	}
 	return &handler, handler.initStream(ctx)
 }
@@ -108,8 +110,10 @@ func (handler *StreamHandler) initStream(ctx context.Context) error {
 
 	request := pubsubpb.StreamingPullRequest{
 		Subscription:             handler.subscription,
-		StreamAckDeadlineSeconds: handler.streamAckDeadlineSeconds,
+		StreamAckDeadlineSeconds: int32(handler.flowControlConfig.StreamAckDeadline.Seconds()),
 		ClientId:                 handler.clientID,
+		MaxOutstandingMessages:   handler.flowControlConfig.MaxOutstandingMessages,
+		MaxOutstandingBytes:      handler.flowControlConfig.MaxOutstandingBytes,
 		AckIds:                   handler.acks,
 	}
 	// SAW-12344 verbose diagnostics: log the exact StreamingPull init parameters so we can
@@ -117,8 +121,8 @@ func (handler *StreamHandler) initStream(ctx context.Context) error {
 	handler.settings.Logger.Info("pubsub StreamingPull init request sent",
 		zap.String("subscription", handler.subscription),
 		zap.String("client_id", handler.clientID),
-		zap.Int32("stream_ack_deadline_seconds", handler.streamAckDeadlineSeconds),
-		zap.Duration("ack_batch_wait", handler.ackBatchWait),
+		zap.Int32("stream_ack_deadline_seconds", int32(handler.flowControlConfig.StreamAckDeadline.Seconds())),
+		zap.Duration("ack_batch_wait", handler.flowControlConfig.TriggerAckBatchDuration),
 		zap.Int("carried_over_acks", len(request.AckIds)),
 	)
 	if err := handler.stream.Send(&request); err != nil {
@@ -237,7 +241,7 @@ func (handler *StreamHandler) acknowledgeMessages() error {
 // a stream got restarted, the messages that still needed to be acknowledged are acknowledged at the start
 // of the new stream, so we don't need to start with an acknowledgeMessages.
 func (handler *StreamHandler) requestStream(ctx context.Context, cancel context.CancelFunc) {
-	timer := time.NewTimer(handler.ackBatchWait)
+	timer := time.NewTimer(handler.flowControlConfig.TriggerAckBatchDuration)
 	var ticks uint64
 	for {
 		select {
@@ -269,7 +273,7 @@ func (handler *StreamHandler) requestStream(ctx context.Context, cancel context.
 		if errors.Is(ctx.Err(), context.Canceled) {
 			break
 		}
-		timer.Reset(handler.ackBatchWait)
+		timer.Reset(handler.flowControlConfig.TriggerAckBatchDuration)
 	}
 	timer.Stop()
 	cancel()

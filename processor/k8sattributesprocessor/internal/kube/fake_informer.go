@@ -11,7 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/metadata"
+	clientmeta "k8s.io/client-go/metadata"
 	"k8s.io/client-go/tools/cache"
 )
 
@@ -90,7 +90,7 @@ type FakeNamespaceInformer struct {
 }
 
 func NewFakeNamespaceInformer(
-	_ kubernetes.Interface,
+	_ clientmeta.Interface,
 ) cache.SharedInformer {
 	return &FakeInformer{
 		FakeController: &FakeController{},
@@ -115,7 +115,7 @@ type FakeReplicaSetInformer struct {
 }
 
 func NewFakeReplicaSetInformer(
-	_ metadata.Interface,
+	_ clientmeta.Interface,
 	_ string,
 ) cache.SharedInformer {
 	return &FakeInformer{
@@ -149,10 +149,6 @@ func (*FakeController) HasSynced() bool {
 	return true
 }
 
-func (*FakeController) HasSyncedChecker() cache.DoneChecker {
-	return alreadyDone
-}
-
 func (c *FakeController) Run(stopCh <-chan struct{}) {
 	<-stopCh
 	c.Lock()
@@ -174,6 +170,10 @@ func (*FakeController) LastSyncResourceVersion() string {
 	return ""
 }
 
+func (*FakeController) HasSyncedChecker() cache.DoneChecker {
+	return alreadyDone
+}
+
 func (*FakeInformer) SetWatchErrorHandler(cache.WatchErrorHandler) error {
 	return nil
 }
@@ -187,7 +187,7 @@ type NoOpInformer struct {
 }
 
 func NewNoOpInformer(
-	_ kubernetes.Interface,
+	_ clientmeta.Interface,
 ) cache.SharedInformer {
 	return &NoOpInformer{
 		NoOpController: &NoOpController{},
@@ -245,12 +245,12 @@ func (*NoOpController) HasSynced() bool {
 	return true
 }
 
-func (*NoOpController) HasSyncedChecker() cache.DoneChecker {
-	return alreadyDone
-}
-
 func (*NoOpController) LastSyncResourceVersion() string {
 	return ""
+}
+
+func (*NoOpController) HasSyncedChecker() cache.DoneChecker {
+	return alreadyDone
 }
 
 func (*NoOpController) SetWatchErrorHandler(cache.WatchErrorHandler) error {

@@ -1,5 +1,5 @@
 change_type: enhancement
-component: exporter/loadbalancing
+component: exporter/load_balancing
 note: Route aged central queue logs to a configured destination exporter while retaining refused batches.
 issues: [687]
 subtext: |

@@ -48,11 +48,11 @@ type failedDocsInputSampler struct {
 }
 
 func newFailedDocsInputSampler(config *Config) *failedDocsInputSampler {
-	if !config.LogFailedDocsInput {
+	if !config.TelemetrySettings.LogFailedDocsInput {
 		return nil
 	}
 	return &failedDocsInputSampler{
-		interval: config.LogFailedDocsInputRateLimit,
+		interval: config.TelemetrySettings.LogFailedDocsInputRateLimit,
 		now:      time.Now,
 		lastLog:  make(map[string]time.Time),
 	}

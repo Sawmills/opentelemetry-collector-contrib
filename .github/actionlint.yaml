@@ -4,6 +4,8 @@ self-hosted-runner:
     - namespace-profile-sawmills-runner
     - namespace-profile-sawmills-runner-arm64
     - namespace-profile-sawmills-runner-xlarge
+    - cncf-ubuntu-8-32-x86
+    - cncf-ubuntu-8-32-arm
 
 config-variables: null
 

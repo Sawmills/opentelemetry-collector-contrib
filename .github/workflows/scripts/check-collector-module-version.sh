@@ -68,7 +68,7 @@ module_version() {
    awk -v m="$2" '$1 == m {print $2; exit}' "$1"
 }
 
-BETA_MODULE="go.opentelemetry.io/collector"
+BETA_MODULE="go.opentelemetry.io/collector/otelcol"
 # Note space at end of string. This is so it filters for the exact string
 # only and does not return string which contains this string as a substring.
 BETA_MOD_VERSION=$(most_common_version "$BETA_MODULE")
@@ -82,7 +82,7 @@ while read -r exempt_dir exempt_module; do
    [ -n "$exempt_dir" ] || continue
    if [ "$exempt_module" = "$STABLE_MODULE" ] || in_list "$exempt_module" "${stable_modules[@]}"; then
       pin="$STABLE_MOD_VERSION"
-   elif [ "$exempt_module" = "$BETA_MODULE" ] || in_list "$exempt_module" "${beta_modules[@]}"; then
+   elif [ "$exempt_module" = "$BETA_MODULE" ] || [ "$exempt_module" = "go.opentelemetry.io/collector" ] || in_list "$exempt_module" "${beta_modules[@]}"; then
       pin="$BETA_MOD_VERSION"
    else
       echo "Error: $exempt_module in $EXCEPTIONS_FILE is not a managed collector module"
@@ -98,7 +98,7 @@ if [ -n "$stale_exemptions" ]; then
    exit 1
 fi
 
-check_collector_versions_correct "$BETA_MODULE" "$BETA_MOD_VERSION"
+check_collector_versions_correct "go.opentelemetry.io/collector" "$BETA_MOD_VERSION"
 for mod in "${beta_modules[@]}"; do
    check_collector_versions_correct "$mod" "$BETA_MOD_VERSION"
 done

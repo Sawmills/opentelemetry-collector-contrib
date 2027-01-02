@@ -1,5 +1,5 @@
 change_type: bug_fix
-component: exporter/loadbalancing
+component: exporter/load_balancing
 note: Drain accepted central log queue records before canceling consumers on graceful shutdown.
 issues: [11264]
 subtext: |

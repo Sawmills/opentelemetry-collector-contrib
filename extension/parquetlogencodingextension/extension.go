@@ -580,7 +580,7 @@ func (e *parquetLogExtension) Write(src any) error {
 	ln := int64(len(pw.Objs))
 
 	val := reflect.ValueOf(src)
-	if val.Kind() == reflect.Ptr {
+	if val.Kind() == reflect.Pointer {
 		val = val.Elem()
 		src = val.Interface()
 	}

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -557,7 +558,7 @@ func newCompressedMetricBatcherChunk(marshaler *pmetric.ProtoMarshaler, codec *q
 		return compressedMetricBatcherChunk{}, err
 	}
 	encoded = append([]byte(nil), encoded...)
-	encoded = encoded[:len(encoded):len(encoded)]
+	encoded = slices.Clip(encoded)
 	return compressedMetricBatcherChunk{
 		payload:               encoded,
 		dataPoints:            req.md.DataPointCount(),

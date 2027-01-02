@@ -42,7 +42,7 @@ func TestLogsOldestItemAgeIncludesInflightUntilDelivery(t *testing.T) {
 	})
 	t.Cleanup(func() {
 		finish()
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), time.Second)
 		defer cancel()
 		require.NoError(t, p.Shutdown(ctx))
 	})
@@ -74,7 +74,7 @@ func TestLogsOldestItemAgeIncludesInflightUntilDelivery(t *testing.T) {
 
 func TestCentralQueueHeldOldestLeaseBoundsAgeMetadata(t *testing.T) {
 	reader := componenttest.NewTelemetry()
-	t.Cleanup(func() { require.NoError(t, reader.Shutdown(context.Background())) })
+	t.Cleanup(func() { require.NoError(t, reader.Shutdown(context.WithoutCancel(t.Context()))) })
 	telemetry, err := newCentralQueueTelemetry(reader.NewTelemetrySettings(), signalKindLogs)
 	require.NoError(t, err)
 	q := newCentralQueue(centralQueueSettings{

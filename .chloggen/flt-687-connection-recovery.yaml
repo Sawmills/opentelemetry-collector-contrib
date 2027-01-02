@@ -1,7 +1,7 @@
 change_type: bug_fix
-component: exporter/loadbalancing
+component: exporter/load_balancing
 note: Rebuild a logs central queue backend connection after consecutive timeouts without discarding accepted records.
-issues: []
+issues: [175]
 subtext: |
   Adds central_queue.reconnect_after_timeouts, defaulting to 3 with an allowed range of 1 through 100.
   Replaces only the affected LB's child exporter generation and preserves queue ownership and routing membership.

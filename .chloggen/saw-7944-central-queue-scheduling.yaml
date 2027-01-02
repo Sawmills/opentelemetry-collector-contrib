@@ -1,6 +1,6 @@
 change_type: enhancement
 
-component: exporter/loadbalancing
+component: exporter/load_balancing
 
 note: Reduce central queue scheduling CPU and allocations by selecting ready windows in one pass.
 

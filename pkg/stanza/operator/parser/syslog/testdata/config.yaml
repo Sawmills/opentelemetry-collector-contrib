@@ -9,6 +9,9 @@ rfc5424:
 auto:
   type: syslog_parser
   protocol: auto
+none:
+  type: syslog_parser
+  protocol: none
 location:
   type: syslog_parser
   protocol: rfc5424

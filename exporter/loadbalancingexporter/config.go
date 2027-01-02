@@ -20,6 +20,8 @@ import (
 	"go.opentelemetry.io/collector/confmap"
 	"go.opentelemetry.io/collector/exporter/exporterhelper"
 	"go.opentelemetry.io/collector/exporter/otlpexporter"
+
+	"github.com/open-telemetry/opentelemetry-collector-contrib/exporter/loadbalancingexporter/internal/metadata"
 )
 
 type routingKey int
@@ -31,6 +33,7 @@ const (
 	resourceRouting
 	streamIDRouting
 	attrRouting
+	randomnessRouting
 )
 
 const (
@@ -40,20 +43,22 @@ const (
 	resourceRoutingStr   = "resource"
 	streamIDRoutingStr   = "streamID"
 	attrRoutingStr       = "attributes"
+	randomnessRoutingStr = "randomness"
 )
 
 // Config defines configuration for the exporter.
 type Config struct {
-	TimeoutSettings           exporterhelper.TimeoutConfig `mapstructure:",squash"`
-	configretry.BackOffConfig `mapstructure:"retry_on_failure"`
-	QueueSettings             QueueSettings        `mapstructure:"sending_queue"`
-	CentralQueue              CentralQueueConfig   `mapstructure:"central_queue"`
-	LogBatcher                LogBatcherConfig     `mapstructure:"log_batcher"`
-	LogRouting                LogRoutingConfig     `mapstructure:"log_routing"`
-	MetricBatcher             MetricBatcherConfig  `mapstructure:"metric_batcher"`
-	PayloadCodec              PayloadCodecConfig   `mapstructure:"payload_codec"`
-	EndpointHealth            EndpointHealthConfig `mapstructure:"endpoint_health"`
-	BackendSubset             BackendSubsetConfig  `mapstructure:"backend_subset"`
+	TimeoutSettings exporterhelper.TimeoutConfig `mapstructure:",squash"`
+	BackOffConfig   configretry.BackOffConfig    `mapstructure:"retry_on_failure"`
+	// SendingQueueConfig provides the "sending_queue" section as cfg.QueueSettings.
+	SendingQueueConfig `mapstructure:",squash"`
+	CentralQueue       CentralQueueConfig   `mapstructure:"central_queue"`
+	LogBatcher         LogBatcherConfig     `mapstructure:"log_batcher"`
+	LogRouting         LogRoutingConfig     `mapstructure:"log_routing"`
+	MetricBatcher      MetricBatcherConfig  `mapstructure:"metric_batcher"`
+	PayloadCodec       PayloadCodecConfig   `mapstructure:"payload_codec"`
+	EndpointHealth     EndpointHealthConfig `mapstructure:"endpoint_health"`
+	BackendSubset      BackendSubsetConfig  `mapstructure:"backend_subset"`
 
 	Protocol Protocol         `mapstructure:"protocol"`
 	Resolver ResolverSettings `mapstructure:"resolver"`
@@ -65,6 +70,11 @@ type Config struct {
 	//
 	// Supports all attributes available (both resource and span), as well as the pseudo attributes "span.kind" and
 	// "span.name".
+	// For logs, attributes can come from resource, scope, or log record attributes, plus the pseudo attributes
+	// "log.severity" and "log.body".
+	// For metrics, attributes can come from resource, scope, or datapoint attributes.
+	// Keys are encoded as "name=value|name=value|" in the order configured. Missing attributes are encoded as "name=|".
+	// Non-string values are deterministically stringified.
 	RoutingAttributes []string `mapstructure:"routing_attributes"`
 
 	protocolOTLPSendingQueueConfigured bool
@@ -103,6 +113,17 @@ func (cfg *Config) Unmarshal(conf *confmap.Conf) error {
 	}
 
 	return nil
+}
+
+// SendingQueueConfig holds the "sending_queue" section. It is embedded, not a direct Config field,
+// because the section adds payload_compression and compress_in_memory to the exporterhelper queue
+// settings, and the generated component test rejects a direct "sending_queue" field of any type other
+// than configoptional.Optional[exporterhelper.QueueBatchConfig].
+type SendingQueueConfig struct {
+	QueueSettings QueueSettings `mapstructure:"sending_queue"`
+
+	// prevent unkeyed literal initialization
+	_ struct{}
 }
 
 type QueueSettings struct {
@@ -418,6 +439,13 @@ func (cfg *Config) centralQueueByteBatchingEnabled() bool {
 }
 
 func (cfg *Config) Validate() error {
+	// routing_attributes only has meaning when routing_key=attributes.
+	if cfg.RoutingKey == attrRoutingStr && len(cfg.RoutingAttributes) == 0 {
+		return fmt.Errorf("routing_attributes must be specified when routing_key is %q", attrRoutingStr)
+	}
+	if cfg.RoutingKey != attrRoutingStr && len(cfg.RoutingAttributes) > 0 {
+		return fmt.Errorf("routing_attributes can only be used when routing_key is %q; got %q. Remove routing_attributes or set routing_key to %q", attrRoutingStr, cfg.RoutingKey, attrRoutingStr)
+	}
 	if err := cfg.PayloadCodec.Validate(); err != nil {
 		return err
 	}
@@ -488,7 +516,7 @@ func (c CentralQueueConfig) Validate() error {
 		if !c.Enabled {
 			return errors.New("central_queue.fallback_exporter requires central_queue.enabled=true")
 		}
-		if c.FallbackExporter.Type().String() == "loadbalancing" {
+		if fallbackType := c.FallbackExporter.Type(); fallbackType == metadata.Type || fallbackType == metadata.DeprecatedType {
 			return errors.New("central_queue.fallback_exporter must be a destination exporter, not another loadbalancing exporter")
 		}
 	}
@@ -766,4 +794,5 @@ type AWSCloudMapResolver struct {
 	Interval      time.Duration            `mapstructure:"interval"`
 	Timeout       time.Duration            `mapstructure:"timeout"`
 	Port          *uint16                  `mapstructure:"port"`
+	OwnerAccount  *string                  `mapstructure:"owner_account"`
 }

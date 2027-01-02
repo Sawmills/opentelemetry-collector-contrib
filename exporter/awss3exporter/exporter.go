@@ -11,6 +11,7 @@ import (
 
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/consumer"
+	"go.opentelemetry.io/collector/consumer/consumererror"
 	"go.opentelemetry.io/collector/exporter"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/plog"
@@ -318,7 +319,9 @@ func (e *s3Exporter) ConsumeLogs(ctx context.Context, logs plog.Logs) error {
 
 func (e *s3Exporter) consumeLogsAdmitted(ctx context.Context, logs plog.Logs) error {
 	if e.routes != nil {
-		return e.consumeRoutedLogs(ctx, logs)
+		// One input can produce several objects. Sending it again after a partial
+		// failure would upload or buffer the other folders twice.
+		return notReplayable(e.consumeRoutedLogs(ctx, logs))
 	}
 	flushStartedAt := time.Now()
 	e.telemetry.recordFlushStart(ctx, e.signalType)
@@ -334,12 +337,14 @@ func (e *s3Exporter) consumeLogsAdmitted(ctx context.Context, logs plog.Logs) er
 		buf, err = e.marshaler.MarshalLogs(logs)
 	}
 	e.telemetry.recordFlushComplete(ctx, e.signalType, flushMeta.reason, time.Since(flushStartedAt), err)
-	if err != nil {
-		return err
+	if err == nil {
+		uploadOpts := e.getUploadOpts(logs.ResourceLogs().At(0).Resource())
+		err = e.uploadBuffer(ctx, buf, uploadOpts, flushMeta)
 	}
-
-	uploadOpts := e.getUploadOpts(logs.ResourceLogs().At(0).Resource())
-	return e.uploadBuffer(ctx, buf, uploadOpts, flushMeta)
+	if buffersLogs(e.marshaler) {
+		return notReplayable(err)
+	}
+	return err
 }
 
 func (e *s3Exporter) ConsumeTraces(ctx context.Context, traces ptrace.Traces) error {
@@ -348,11 +353,28 @@ func (e *s3Exporter) ConsumeTraces(ctx context.Context, traces ptrace.Traces) er
 
 func (e *s3Exporter) consumeTracesAdmitted(ctx context.Context, traces ptrace.Traces) error {
 	buf, err := e.marshaler.MarshalTraces(traces)
-	if err != nil {
-		return err
+	if err == nil {
+		uploadOpts := e.getUploadOpts(traces.ResourceSpans().At(0).Resource())
+		err = e.uploadBuffer(ctx, buf, uploadOpts, flushMetadata{})
 	}
-	uploadOpts := e.getUploadOpts(traces.ResourceSpans().At(0).Resource())
-	return e.uploadBuffer(ctx, buf, uploadOpts, flushMetadata{})
+	if buffersTraces(e.marshaler) {
+		return notReplayable(err)
+	}
+	return err
+}
+
+// notReplayable marks a failure after the input was handed to the encoder as
+// permanent, so that retry_on_failure does not send the same input again. After
+// a failed upload the encoder has already drained its buffer: a second attempt
+// would only buffer the last input again and report the lost archive as
+// delivered. After a failed encode the encoder can still hold the input, and a
+// second attempt would store it twice. Use archive_recovery to retry the encoded
+// archive itself.
+func notReplayable(err error) error {
+	if err == nil {
+		return nil
+	}
+	return consumererror.NewPermanent(err)
 }
 
 func (e *s3Exporter) uploadBuffer(

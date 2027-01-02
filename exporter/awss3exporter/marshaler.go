@@ -67,6 +67,26 @@ func newEncodingMarshaler(e any, fileFormat string) *encodingMarshaler {
 	return marshaler
 }
 
+// buffersLogs reports whether m keeps log records between MarshalLogs calls.
+func buffersLogs(m marshaler) bool {
+	if em, ok := m.(*encodingMarshaler); ok {
+		_, flushes := em.logsMarshaler.(LogMarshalerWithFlushMetadata)
+		return flushes || em.extLogFlusher != nil || em.extLogFlusherWithReason != nil
+	}
+	_, flushes := m.(logFlusher)
+	_, flushesWithReason := m.(logFlusherWithReason)
+	return flushes || flushesWithReason
+}
+
+// buffersTraces reports whether m keeps spans between MarshalTraces calls.
+func buffersTraces(m marshaler) bool {
+	if em, ok := m.(*encodingMarshaler); ok {
+		return em.extTraceFlusher != nil
+	}
+	_, flushes := m.(traceFlusher)
+	return flushes
+}
+
 func (marshaler *encodingMarshaler) MarshalTraces(td ptrace.Traces) ([]byte, error) {
 	if marshaler.tracesMarshaler == nil {
 		return nil, errors.New("configured encoding does not support traces marshaling")

@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"runtime"
 	"strings"
@@ -117,7 +118,7 @@ func queueCompressionHeap() int64 {
 func queueCompressionSize(t *testing.T, reader *sdkmetric.ManualReader) int64 {
 	t.Helper()
 	var metrics metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(context.Background(), &metrics))
+	require.NoError(t, reader.Collect(t.Context(), &metrics))
 	for _, scope := range metrics.ScopeMetrics {
 		for _, metric := range scope.Metrics {
 			if strings.HasSuffix(metric.Name, "exporter_queue_size") {
@@ -145,7 +146,7 @@ func measureInMemoryQueueCompression(t *testing.T, compress bool) queueCompressi
 	defer server.Stop()
 	reader := sdkmetric.NewManualReader()
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
-	defer func() { require.NoError(t, provider.Shutdown(context.Background())) }()
+	defer func() { require.NoError(t, provider.Shutdown(t.Context())) }()
 	settings := exportertest.NewNopSettings(metadata.Type)
 	settings.MeterProvider = provider
 	var errorLogs atomic.Int64
@@ -184,7 +185,7 @@ func measureInMemoryQueueCompression(t *testing.T, compress bool) queueCompressi
 	recoverBackend := func() { release.Do(func() { peer.hold.Store(false); close(peer.release) }) }
 	defer func() {
 		recoverBackend()
-		shutdown, stop := context.WithTimeout(context.Background(), 10*time.Second)
+		shutdown, stop := context.WithTimeout(t.Context(), 10*time.Second)
 		defer stop()
 		require.NoError(t, exp.Shutdown(shutdown))
 	}()
@@ -205,7 +206,7 @@ func measureInMemoryQueueCompression(t *testing.T, compress bool) queueCompressi
 	result := queueCompressionMeasurement{admitted: make(map[int64]int)}
 	completed := 0
 	admissionStarted := time.Now()
-	for id := int64(0); id < 4608; id++ {
+	for id := range int64(4608) {
 		err := exp.ConsumeLogs(ctx, queueCompressionLogs(id))
 		completed++
 		if err == nil {
@@ -217,7 +218,7 @@ func measureInMemoryQueueCompression(t *testing.T, compress bool) queueCompressi
 	}
 	admissionElapsed := time.Since(admissionStarted)
 	require.Equal(t, 4608, completed, "no caller may remain held at the memory snapshot")
-	require.Equal(t, 4100, len(result.admitted))
+	require.Len(t, result.admitted, 4100)
 	require.Equal(t, 508, result.rejected)
 	require.Eventually(t, func() bool { return peer.attempts.Load() > 0 }, 5*time.Second, 10*time.Millisecond)
 	require.Equal(t, int64(4100), queueCompressionSize(t, reader))
@@ -238,8 +239,10 @@ func measureInMemoryQueueCompression(t *testing.T, compress bool) queueCompressi
 		peer.mu.Lock()
 		received := len(peer.received)
 		peer.mu.Unlock()
-		return [6]int64{time.Since(drainStarted).Milliseconds(), int64(received), queueCompressionSize(t, reader),
-			peer.attempts.Load(), peer.canceled.Load(), errorLogs.Load()}
+		return [6]int64{
+			time.Since(drainStarted).Milliseconds(), int64(received), queueCompressionSize(t, reader),
+			peer.attempts.Load(), peer.canceled.Load(), errorLogs.Load(),
+		}
 	}
 	history = append(history, observe())
 	recoverBackend()
@@ -262,9 +265,7 @@ func measureInMemoryQueueCompression(t *testing.T, compress bool) queueCompressi
 	t.Logf("compression=%t drain_ms=%d history(ms,received,queued,attempts,handler_canceled,error_logs)=%v", compress, time.Since(drainStarted).Milliseconds(), history)
 	peer.mu.Lock()
 	received := make(map[int64]int, len(peer.received))
-	for id, count := range peer.received {
-		received[id] = count
-	}
+	maps.Copy(received, peer.received)
 	peer.mu.Unlock()
 	require.Equal(t, result.admitted, received, "every admitted identity must drain exactly once, without rejected identities")
 	require.Eventually(t, func() bool { return queueCompressionSize(t, reader) == 0 }, 5*time.Second, 10*time.Millisecond)

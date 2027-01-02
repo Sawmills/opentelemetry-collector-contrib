@@ -7,16 +7,18 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
-	dtypes "github.com/docker/docker/api/types"
-	ctypes "github.com/docker/docker/api/types/container"
+	ctypes "github.com/moby/moby/api/types/container"
+	docker "github.com/moby/moby/client"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/config/configoptional"
@@ -119,10 +121,8 @@ func TestFetchingTimeouts(t *testing.T) {
 	statsJSON, err := cli.FetchContainerStatsAsJSON(
 		t.Context(),
 		Container{
-			ContainerJSON: &ctypes.InspectResponse{
-				ContainerJSONBase: &ctypes.ContainerJSONBase{
-					ID: "notARealContainerId",
-				},
+			InspectResponse: &ctypes.InspectResponse{
+				ID: "notARealContainerId",
 			},
 		},
 	)
@@ -158,15 +158,13 @@ func TestToStatsJSONErrorHandling(t *testing.T) {
 	assert.NoError(t, err)
 
 	dc := &Container{
-		ContainerJSON: &ctypes.InspectResponse{
-			ContainerJSONBase: &ctypes.ContainerJSONBase{
-				ID: "notARealContainerId",
-			},
+		InspectResponse: &ctypes.InspectResponse{
+			ID: "notARealContainerId",
 		},
 	}
 
 	statsJSON, err := cli.toStatsJSON(
-		ctypes.StatsResponseReader{
+		docker.ContainerStatsResult{
 			Body: io.NopCloser(strings.NewReader("")),
 		}, dc,
 	)
@@ -174,7 +172,7 @@ func TestToStatsJSONErrorHandling(t *testing.T) {
 	assert.Equal(t, io.EOF, err)
 
 	statsJSON, err = cli.toStatsJSON(
-		ctypes.StatsResponseReader{
+		docker.ContainerStatsResult{
 			Body: io.NopCloser(strings.NewReader("{\"Networks\": 123}")),
 		}, dc,
 	)
@@ -197,7 +195,7 @@ func TestFetchContainerStatsAsJSONWithSlowResponse(t *testing.T) {
 	require.NoError(t, err)
 
 	stats, err := cli.FetchContainerStatsAsJSON(t.Context(), Container{
-		ContainerJSON: &ctypes.InspectResponse{ContainerJSONBase: &ctypes.ContainerJSONBase{ID: "test"}},
+		InspectResponse: &ctypes.InspectResponse{ID: "test"},
 	})
 	require.NoError(t, err, "should not fail with context canceled")
 	require.NotNil(t, stats)
@@ -234,6 +232,67 @@ func TestStatsStreamUpdatesLatestStats(t *testing.T) {
 	stats, _ := cli.LatestContainerStats(containerID, 0)
 	require.NotNil(t, stats)
 	assert.Equal(t, uint64(100), stats.CPUStats.CPUUsage.TotalUsage)
+}
+
+// TestPersistContainerDoesNotRestartStream verifies that re-persisting an
+// already-monitored container leaves its existing stats stream intact.
+// Containers with healthchecks are re-inspected and re-persisted on every
+// scrape, which previously tore down and reopened the stream each interval.
+func TestPersistContainerDoesNotRestartStream(t *testing.T) {
+	const containerID = "testContainer"
+	var streamOpens atomic.Int32
+	observed, logs := observer.New(zapcore.WarnLevel)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.URL.Path, "/stats") {
+			return
+		}
+		streamOpens.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		flusher := w.(http.Flusher)
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(10 * time.Millisecond):
+				_, _ = w.Write([]byte(`{"cpu_stats":{"cpu_usage":{"total_usage":100}},"memory_stats":{}}`))
+				flusher.Flush()
+			}
+		}
+	}))
+	defer srv.Close()
+
+	cli, err := NewDockerClient(
+		&Config{Endpoint: srv.URL, Timeout: 5 * time.Second, StreamStats: true},
+		zap.New(observed),
+	)
+	require.NoError(t, err)
+	defer cli.Close() // ensure cleanup even if test fails
+
+	container := &ctypes.InspectResponse{
+		ID:     containerID,
+		State:  &ctypes.State{Running: true, Health: &ctypes.Health{Status: "healthy"}},
+		Config: &ctypes.Config{},
+	}
+
+	cli.persistContainer(container)
+	require.Eventually(t, func() bool {
+		_, ok := cli.LatestContainerStats(containerID, 0)
+		return ok
+	}, 5*time.Second, 10*time.Millisecond, "timed out waiting for first stats frame")
+
+	// Simulate several scrape cycles re-persisting the same healthy container.
+	for range 3 {
+		cli.persistContainer(container)
+		time.Sleep(30 * time.Millisecond)
+	}
+
+	assert.Equal(t, int32(1), streamOpens.Load(), "stats stream should be opened exactly once")
+	require.NoError(t, cli.Close())
+	// Ensure no warnings about stream errors were logged during the test.
+	for _, l := range logs.All() {
+		assert.NotContains(t, l.Message, "Error reading stats stream")
+	}
 }
 
 // TestStatsStreamHandlesInvalidJSON verifies that the stream goroutine logs a warning
@@ -375,22 +434,28 @@ func portableEndpoint(addr string) string {
 }
 
 func TestAPIVersionNegotiation(t *testing.T) {
-	listener, addr := testListener(t)
-	defer func() {
-		assert.NoError(t, listener.Close())
-	}()
+	// moby/moby/client removed NegotiateAPIVersionPing, so version negotiation
+	// can only happen via a real Ping call. We need a test server for that.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("API-Version", "1.45")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("OK"))
+	}))
+	defer srv.Close()
 
 	config := &Config{
-		Endpoint:         portableEndpoint(addr),
-		Timeout:          50 * time.Millisecond,
+		Endpoint:         srv.URL,
+		Timeout:          5 * time.Second,
 		DockerAPIVersion: "", // empty triggers auto-negotiation
 	}
 
 	cli, err := NewDockerClient(config, zap.NewNop())
-	assert.NotNil(t, cli)
-	assert.NoError(t, err)
-	// Simulate a daemon ping response with API version "1.45".
-	cli.client.NegotiateAPIVersionPing(dtypes.Ping{APIVersion: "1.45"})
+	require.NoError(t, err)
+	require.NotNil(t, cli)
+
+	// Trigger version negotiation via Ping.
+	_, err = cli.client.Ping(t.Context(), docker.PingOptions{NegotiateAPIVersion: true})
+	require.NoError(t, err)
 	assert.Equal(t, "1.45", cli.client.ClientVersion())
 }
 
@@ -481,4 +546,86 @@ func TestTLSClientConfigInvalidCert(t *testing.T) {
 	assert.Nil(t, cli)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "could not load docker client TLS config")
+}
+
+// TestClientCloseClosesUnderlyingClient verifies that Client.Close closes idle transport connections.
+func TestClientCloseClosesUnderlyingClient(t *testing.T) {
+	var activeConns atomic.Int32
+
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		switch state {
+		case http.StateNew:
+			activeConns.Add(1)
+		case http.StateClosed:
+			activeConns.Add(-1)
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+
+	cli, err := NewDockerClient(&Config{Endpoint: srv.URL, Timeout: 5 * time.Second}, zap.NewNop())
+	require.NoError(t, err)
+
+	err = cli.LoadContainerList(t.Context())
+	require.NoError(t, err)
+	assert.Positive(t, activeConns.Load())
+
+	err = cli.Close()
+	require.NoError(t, err)
+	time.Sleep(100 * time.Millisecond)
+
+	assert.Equal(t, int32(0), activeConns.Load(), "Underlying client transport should be closed")
+}
+
+// TestContainerEnvToMap verifies that ContainerEnvToMap correctly parses
+// environment variable strings, including those whose values contain "=".
+func TestContainerEnvToMap(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    []string
+		expected map[string]string
+	}{
+		{
+			name:     "simple key=value",
+			input:    []string{"KEY=value"},
+			expected: map[string]string{"KEY": "value"},
+		},
+		{
+			name:     "value with embedded equals sign (issue #51948)",
+			input:    []string{"JAVA_OPTS=-Xmx=512m"},
+			expected: map[string]string{"JAVA_OPTS": "-Xmx=512m"},
+		},
+		{
+			name:     "value with multiple equals signs",
+			input:    []string{"CONN=host=db;pass=secret"},
+			expected: map[string]string{"CONN": "host=db;pass=secret"},
+		},
+		{
+			name:     "entry without equals sign is skipped",
+			input:    []string{"NOEQUALS"},
+			expected: map[string]string{},
+		},
+		{
+			name:     "entry with empty value is skipped",
+			input:    []string{"EMPTY="},
+			expected: map[string]string{},
+		},
+		{
+			name:     "mixed entries",
+			input:    []string{"SIMPLE=val", "JAVA_OPTS=-Xmx=512m", "NOEQUALS", "EMPTY="},
+			expected: map[string]string{"SIMPLE": "val", "JAVA_OPTS": "-Xmx=512m"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			result := ContainerEnvToMap(tc.input)
+			assert.Equal(t, tc.expected, result)
+		})
+	}
 }

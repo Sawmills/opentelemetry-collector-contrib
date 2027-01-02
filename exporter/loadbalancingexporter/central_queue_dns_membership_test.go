@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/component/componenttest"
 	"go.opentelemetry.io/collector/confmap"
-	"go.opentelemetry.io/collector/confmap/xconfmap"
 	"go.opentelemetry.io/collector/exporter/exportertest"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -32,9 +31,9 @@ func TestCentralQueueDNSMembershipFrameworkValidationRespectsDisabledQueue(t *te
 	cfg := dnsMembershipTestConfig(t)
 	cfg.CentralQueue.Enabled = false
 	cfg.CentralQueue.LoadBalancerDNS.SelfIP = ""
-	require.NoError(t, xconfmap.Validate(cfg), "inactive DNS settings must not prevent startup")
+	require.NoError(t, confmap.Validate(cfg), "inactive DNS settings must not prevent startup")
 	cfg.CentralQueue.Enabled = true
-	require.ErrorContains(t, xconfmap.Validate(cfg), "self_ip")
+	require.ErrorContains(t, confmap.Validate(cfg), "self_ip")
 }
 
 func TestCentralQueueDNSMembershipNormalStartup(t *testing.T) {

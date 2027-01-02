@@ -56,7 +56,7 @@ func TestLogsCentralQueueBackloggedLaneUsesIdleWorker(t *testing.T) {
 	p.randomTraceID = func() pcommon.TraceID { return pcommon.TraceID{1} }
 	t.Cleanup(func() {
 		finish()
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), time.Second)
 		defer cancel()
 		require.NoError(t, p.Shutdown(ctx))
 	})
@@ -125,7 +125,7 @@ func TestLogsCentralQueueSpillSkipsRecentlyFailedWorker(t *testing.T) {
 	})
 	t.Cleanup(func() {
 		finish()
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 3*time.Second)
 		defer cancel()
 		require.NoError(t, p.Shutdown(ctx))
 	})
@@ -194,7 +194,7 @@ func TestLogsCentralQueueFailedSpillDoesNotBlockOtherLanes(t *testing.T) {
 	require.NoError(t, exp.Start(t.Context(), componenttest.NewNopHost()))
 	t.Cleanup(func() {
 		finish()
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 3*time.Second)
 		defer cancel()
 		require.NoError(t, exp.Shutdown(ctx))
 	})

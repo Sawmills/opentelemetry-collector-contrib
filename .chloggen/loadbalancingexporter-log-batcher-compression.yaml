@@ -1,5 +1,5 @@
 change_type: enhancement
-component: exporter/loadbalancing
+component: exporter/load_balancing
 note: Add optional in-memory compression for loadbalancing exporter log batcher chunks.
 issues: [7312]
 subtext: |-

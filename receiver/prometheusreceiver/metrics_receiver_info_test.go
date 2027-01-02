@@ -57,7 +57,8 @@ ordinary_metric 7
 						owner, enriched := results[0].Resource().Attributes().Get("source_owner")
 						if !preserve {
 							assert.NotContains(t, metrics, "target_info")
-							assert.NotContains(t, metrics, "otel_scope_info")
+							// Upstream v0.165.0 no longer converts otel_scope_info to scope attributes.
+							assert.True(t, metrics["otel_scope_info"] != (pmetric.Metric{}) || metrics["otel_scope"] != (pmetric.Metric{}), "otel_scope_info is a regular metric")
 							require.True(t, enriched)
 							assert.Equal(t, "sdk", owner.Str())
 							return

@@ -43,6 +43,7 @@ func TestNewIntervalStatsReader(t *testing.T) {
 		TopMetricsQueryMaxRows:            topMetricsQueryMaxRows,
 		BackfillEnabled:                   true,
 		HideTopnLockstatsRowrangestartkey: true,
+		HideSplitStatsKeys:                true,
 		TruncateText:                      true,
 	}
 
@@ -55,6 +56,7 @@ func TestNewIntervalStatsReader(t *testing.T) {
 	assert.NotNil(t, reader.timestampsGenerator)
 	assert.True(t, reader.timestampsGenerator.backfillEnabled)
 	assert.True(t, reader.hideTopnLockstatsRowrangestartkey)
+	assert.True(t, reader.hideSplitStatsKeys)
 	assert.True(t, reader.truncateText)
 }
 
@@ -66,6 +68,7 @@ func TestIntervalStatsReader_NewPullStatement(t *testing.T) {
 		TopMetricsQueryMaxRows:            topMetricsQueryMaxRows,
 		BackfillEnabled:                   false,
 		HideTopnLockstatsRowrangestartkey: true,
+		HideSplitStatsKeys:                true,
 		TruncateText:                      true,
 	}
 	database := datasource.NewDatabaseFromClient(nil, databaseID)
