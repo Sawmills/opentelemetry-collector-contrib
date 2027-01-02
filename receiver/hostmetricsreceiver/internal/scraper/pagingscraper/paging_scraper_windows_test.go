@@ -30,7 +30,7 @@ func setPagingScraperTestFixtures(scraper *pagingScraper) {
 			totalBytes: 1000,
 		}}, nil
 	}
-	scraper.perfCounterFactory = func(_, _, counter string) (winperfcounters.PerfCounterWatcher, error) {
+	scraper.perfCounterFactory = func(_, _, counter string, _ ...winperfcounters.WatcherOption) (winperfcounters.PerfCounterWatcher, error) {
 		perfCounterMock := &testmocks.PerfCounterWatcherMock{}
 		switch counter {
 		case pageReadsPerSec:
