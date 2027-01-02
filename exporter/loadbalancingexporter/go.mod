@@ -238,4 +238,4 @@ replace github.com/open-telemetry/opentelemetry-collector-contrib/pkg/sampling =
 
 replace github.com/open-telemetry/opentelemetry-collector-contrib/extension/storage/filestorage => ../../extension/storage/filestorage
 
-replace go.opentelemetry.io/collector/exporter/exporterhelper v0.165.0 => github.com/Sawmills/opentelemetry-collector/exporter/exporterhelper v0.149.1-0.20270102041843-e3a232006879
+replace go.opentelemetry.io/collector/exporter/exporterhelper v0.165.0 => github.com/Sawmills/opentelemetry-collector/exporter/exporterhelper v0.165.0-sawmills.1
