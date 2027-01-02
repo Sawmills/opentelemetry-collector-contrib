@@ -578,10 +578,12 @@ jobs:
         include:
           - os: linux
             arch: amd64
-            runner: cncf-ubuntu-8-32-x86
+            runner: ${{ github.repository == 'open-telemetry/opentelemetry-collector-contrib' && 'cncf-ubuntu-8-32-x86' || 'ubuntu-24.04' }}
           - os: linux
             arch: arm64
-            runner: cncf-ubuntu-8-32-arm
+            runner: ${{ github.repository == 'open-telemetry/opentelemetry-collector-contrib' && 'cncf-ubuntu-8-32-arm' || 'ubuntu-24.04-arm' }}
+    # Only the upstream repository has the CNCF runners. Forks use GitHub-hosted
+    # runners, because a job for a missing runner stays queued.
     # CNCF self-hosted runners on fork PRs cannot fall back to base-branch
     # caches, so this job skips actions/setup-go's cache (which would only
     # write a parallel PR-scoped entry and pressure the 10 GB pool) and
