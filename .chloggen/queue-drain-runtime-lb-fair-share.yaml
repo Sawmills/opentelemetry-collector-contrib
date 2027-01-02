@@ -1,6 +1,6 @@
 change_type: bug_fix
 
-component: exporter/loadbalancing
+component: exporter/load_balancing
 
 note: Ramp adaptive central queue consumers above the conservative active load balancer fair-share floor while backends stay healthy.
 

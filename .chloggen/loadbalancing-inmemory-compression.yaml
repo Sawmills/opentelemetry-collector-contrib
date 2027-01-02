@@ -1,5 +1,5 @@
 change_type: bug_fix
-component: exporter/loadbalancing
+component: exporter/load_balancing
 note: Honor sending_queue.compress_in_memory by encoding compressed payloads in the in-memory queue.
 issues: [169]
 subtext: |

@@ -1,5 +1,5 @@
 change_type: bug_fix
-component: exporter/loadbalancing
+component: exporter/load_balancing
 note: Allow oversized singleton log records within an explicit worker transport limit without raising the multi-record batch cap.
 issues: [159]
 subtext: |

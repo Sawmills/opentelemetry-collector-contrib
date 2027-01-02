@@ -1,5 +1,5 @@
 change_type: enhancement
-component: exporter/loadbalancing
+component: exporter/load_balancing
 note: Add optional endpoint health quarantine and availability-first reroute for DNS-discovered backends.
 issues: [7303]
 subtext: |-

@@ -1,5 +1,5 @@
 change_type: enhancement
-component: exporter/loadbalancing
+component: exporter/load_balancing
 note: Add queue age metrics for the loadbalancing exporter sending queue and internal post-routing batchers.
 issues: [47]
 subtext: |-

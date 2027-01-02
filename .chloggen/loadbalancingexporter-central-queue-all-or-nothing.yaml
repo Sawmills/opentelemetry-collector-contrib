@@ -1,6 +1,6 @@
 change_type: bug_fix
 
-component: exporter/loadbalancing
+component: exporter/load_balancing
 
 note: Commit central-queue requests all-or-nothing so a full queue never partially accepts a request while returning an error.
 

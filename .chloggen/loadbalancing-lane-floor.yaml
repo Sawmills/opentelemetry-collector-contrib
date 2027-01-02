@@ -1,5 +1,5 @@
 change_type: bug_fix
-component: exporter/loadbalancing
+component: exporter/load_balancing
 note: Honor the dynamic backend lane floor when retaining lane counts through hysteresis.
 issues: [126]
 subtext: |

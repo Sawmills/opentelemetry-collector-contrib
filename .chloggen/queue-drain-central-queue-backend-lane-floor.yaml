@@ -1,6 +1,6 @@
 change_type: bug_fix
 
-component: exporter/loadbalancing
+component: exporter/load_balancing
 
 note: Keep adaptive central queue lanes from collapsing below the healthy backend count while send consumers bootstrap conservatively.
 

@@ -1,5 +1,5 @@
 change_type: enhancement
-component: exporter/loadbalancing
+component: exporter/load_balancing
 note: Reduce central queue balanced lane routing CPU by caching hash-ring endpoint snapshots and lane routing keys.
 issues: [7500]
 subtext: |-

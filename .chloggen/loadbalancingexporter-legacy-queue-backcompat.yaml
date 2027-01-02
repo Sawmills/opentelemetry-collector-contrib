@@ -1,5 +1,5 @@
 change_type: bug_fix
-component: exporter/loadbalancing
+component: exporter/load_balancing
 note: Preserve legacy `sending_queue` semantics in the Sawmills loadbalancing exporter fork unless `sending_queue.enabled` is explicitly set to true.
 issues: [35]
 subtext: |-

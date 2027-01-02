@@ -1,5 +1,5 @@
 change_type: bug_fix
-component: exporter/prometheusremotewrite
+component: exporter/prometheus_remote_write
 note: Preserve absent scrape metadata when forwarding through remote write v1.
 issues: [118]
 subtext: Keep samples without source metadata while omitting synthesized metadata records. Preserve declared unknown types, empty HELP, native histogram types and ordinary OTLP metadata.

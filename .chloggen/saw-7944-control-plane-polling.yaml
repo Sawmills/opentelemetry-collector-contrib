@@ -1,6 +1,6 @@
 change_type: enhancement
 
-component: exporter/loadbalancing
+component: exporter/load_balancing
 
 note: Reduce load-balancing control-plane CPU and allocations for large backend sets.
 

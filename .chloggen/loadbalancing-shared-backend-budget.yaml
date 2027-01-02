@@ -1,5 +1,5 @@
 change_type: bug_fix
-component: exporter/loadbalancing
+component: exporter/load_balancing
 note: Bound central queue recovery and healthy ramp by the discovered LB peer share of backend capacity.
 issues: [153]
 subtext: |

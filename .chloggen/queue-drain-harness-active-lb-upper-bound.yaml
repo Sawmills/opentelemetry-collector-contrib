@@ -1,6 +1,6 @@
 change_type: enhancement
 
-component: exporter/loadbalancing
+component: exporter/load_balancing
 
 note: Allow the queue-drain proof harness to render active load balancer upper-bound configs independently from the actual LB pod count.
 

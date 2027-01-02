@@ -1,4 +1,4 @@
 change_type: bug_fix
-component: exporter/prometheusremotewrite
+component: exporter/prometheus_remote_write
 note: Bound the heap retained by zstd encoders to about 4.3 MB per exporter, down from about 93 MB on hosts with 5 or more CPUs.
 issues: [189]
