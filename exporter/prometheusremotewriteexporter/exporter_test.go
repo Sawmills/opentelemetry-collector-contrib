@@ -4,6 +4,7 @@
 package prometheusremotewriteexporter
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -399,6 +401,7 @@ func TestRemoteWriteCompression(t *testing.T) {
 			require.NoError(t, confmap.Validate(cfg))
 			exp, err := newPRWExporter(cfg, exportertest.NewNopSettings(metadata.Type))
 			require.NoError(t, err)
+			require.Equal(t, tc.encoding == "zstd", exp.zstdEncoder != nil)
 			require.NoError(t, exp.Start(t.Context(), componenttest.NewNopHost()))
 			t.Cleanup(func() { require.NoError(t, exp.Shutdown(t.Context())) })
 			require.NoError(t, exp.export(t.Context(), want))
@@ -422,6 +425,64 @@ func TestRemoteWriteCompression(t *testing.T) {
 			require.ElementsMatch(t, want, got)
 		})
 	}
+}
+
+func TestZstdEncoderBoundsRetainedHeapAndConcurrentEncodes(t *testing.T) {
+	// Simulate a multi-CPU host: the encoder pool used to grow with GOMAXPROCS.
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(5))
+
+	// Sizes span one block, several blocks, and more than one compression window.
+	var requests []*prompb.WriteRequest
+	for _, series := range []int{10, 3000, 12000} {
+		req := &prompb.WriteRequest{}
+		for i := range series {
+			req.Timeseries = append(req.Timeseries, prompb.TimeSeries{
+				Labels:  []prompb.Label{{Name: "__name__", Value: "requests_total"}, {Name: "pod", Value: fmt.Sprintf("pod-%x", i*7919)}},
+				Samples: []prompb.Sample{{Value: float64(i * 31), Timestamp: int64(i)}},
+			})
+		}
+		requests = append(requests, req)
+	}
+	require.Greater(t, requests[2].Size(), 512<<10)
+
+	cfg := createDefaultConfig().(*Config)
+	cfg.HTTP.Endpoint = "http://localhost"
+	cfg.HTTP.Compression = "zstd"
+	liveHeap := func() int64 {
+		// Two cycles also empty sync.Pool instances.
+		runtime.GC()
+		runtime.GC()
+		var stats runtime.MemStats
+		runtime.ReadMemStats(&stats)
+		return int64(stats.HeapAlloc)
+	}
+	before := liveHeap()
+	exp, err := newPRWExporter(cfg, exportertest.NewNopSettings(metadata.Type))
+	require.NoError(t, err)
+	// Idle encoders are reused in FIFO order, so this warms every slot.
+	for range 10 {
+		_, err = new(buffer).MarshalAndEncode(requests[2], exp.zstdEncoder)
+		require.NoError(t, err)
+	}
+	require.Less(t, liveHeap()-before, int64(5<<20), "retained encoder heap")
+
+	decoder, err := zstd.NewReader(nil)
+	require.NoError(t, err)
+	defer decoder.Close()
+	var wg sync.WaitGroup
+	for worker := range 8 {
+		wg.Go(func() {
+			var buf buffer
+			for i := range 6 {
+				body, err := buf.MarshalAndEncode(requests[(worker+i)%len(requests)], exp.zstdEncoder)
+				assert.NoError(t, err)
+				decoded, err := decoder.DecodeAll(body, nil)
+				assert.NoError(t, err)
+				assert.True(t, bytes.Equal(buf.protobuf, decoded), "decoded payload differs")
+			}
+		})
+	}
+	wg.Wait()
 }
 
 func TestNoMetricsNoError(t *testing.T) {
