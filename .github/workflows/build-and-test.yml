@@ -90,9 +90,12 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           BASE_REF: ${{ github.base_ref }}
           EVENT_NAME: ${{ github.event_name }}
-          CHANGED_FILES_JSON: ${{ steps.changes.outputs.all_files }}
+          # Linux caps one environment variable at 128 KiB, so a very large PR
+          # (e.g. an upstream sync) runs the full matrix instead of passing its
+          # file list.
+          CHANGED_FILES_JSON: ${{ fromJSON(steps.changes.outputs.all_count || '0') <= 1000 && steps.changes.outputs.all_files || '' }}
           TARGET_CONCURRENCY: 10
-          FORCE_ALL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') }}
+          FORCE_ALL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') || fromJSON(steps.changes.outputs.all_count || '0') > 1000 }}
           # `^` anchors mean these match files at repo root, not in subdirectories,
           # so a receiver-component Makefile change doesn't trigger the full suite.
           CRITICAL_FILES: >-
@@ -587,7 +590,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: oldstable
           cache: false

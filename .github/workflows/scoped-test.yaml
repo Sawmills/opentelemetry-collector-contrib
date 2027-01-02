@@ -182,7 +182,7 @@ jobs:
           } >> "$GITHUB_ENV"
       # Let the scoped commands fetch their own dependencies. A cold
       # repo-wide download or cache restore can exceed hosted disk space.
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: oldstable
           cache: false
