@@ -143,7 +143,8 @@ Several helper files are leveraged to provide additional capabilities automatica
   - The exporter defaults to `snappy` when `compression` is omitted or empty, as [required by the protocol](https://prometheus.io/docs/specs/remote_write_spec/#protocol).
   - For remote write v1, set `compression: zstd` only if the receiver supports this extension.
     The exporter always uses zstd level 3 and ignores `compression_params.level`.
-    Each exporter limits concurrent zstd encodes to the smaller of its request parallelism and `GOMAXPROCS`.
+    Each exporter runs at most two zstd encodes at a time, or fewer if its request parallelism or `GOMAXPROCS` is lower.
+    With a 512 KiB compression window, the encoders retain about 4.3 MB of heap per exporter.
     Remote write v2 only supports `snappy`.
 - [TLS and mTLS settings](https://github.com/open-telemetry/opentelemetry-collector/blob/main/config/configtls/README.md)
 - [Retry and timeout settings](https://github.com/open-telemetry/opentelemetry-collector/blob/main/exporter/exporterhelper/README.md), note that the exporter doesn't support `sending_queue` but provides `remote_write_queue`.
