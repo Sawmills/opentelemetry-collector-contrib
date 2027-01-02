@@ -194,13 +194,19 @@ func newLoadBalancerForSignal(logger *zap.Logger, cfg component.Config, factory 
 	return lb, nil
 }
 
-func (lb *loadBalancer) Start(ctx context.Context, host component.Host) error {
-	if err := lb.registerEndpointStateCallbacks(); err != nil {
+func (lb *loadBalancer) Start(ctx context.Context, host component.Host) (err error) {
+	defer func() {
+		// Exporters that never started skip Shutdown, so release the callbacks here.
+		if err != nil && lb.telemetry != nil {
+			lb.telemetry.Shutdown()
+		}
+	}()
+	if err = lb.registerEndpointStateCallbacks(); err != nil {
 		return err
 	}
 	lb.res.onChange(lb.onBackendChanges)
 	lb.host = host
-	if err := lb.res.start(ctx); err != nil {
+	if err = lb.res.start(ctx); err != nil {
 		return err
 	}
 	lb.startEndpointHealthActiveProbeLoop()

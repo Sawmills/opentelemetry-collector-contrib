@@ -12,6 +12,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/collector/exporter/exportertest"
+
+	"github.com/open-telemetry/opentelemetry-collector-contrib/exporter/loadbalancingexporter/internal/metadata"
 )
 
 func TestNewBackendSubsetSelector(t *testing.T) {
@@ -182,4 +185,36 @@ func symmetricDifferenceSize(left, right []string) int {
 		}
 	}
 	return difference
+}
+
+// Each load balancer replica selects its own subset, so a routing key with
+// affinity would reach different backends from different replicas.
+func TestBackendSubsetRejectsLogRoutingKeysWithAffinity(t *testing.T) {
+	for _, tt := range []struct {
+		routingKey string
+		attributes []string
+		wantErr    bool
+	}{
+		{routingKey: ""},
+		{routingKey: traceIDRoutingStr},
+		{routingKey: svcRoutingStr, wantErr: true},
+		{routingKey: resourceRoutingStr, wantErr: true},
+		{routingKey: attrRoutingStr, attributes: []string{"service.name"}, wantErr: true},
+	} {
+		t.Run(tt.routingKey, func(t *testing.T) {
+			cfg := simpleConfig()
+			enableEndpointHealth(cfg)
+			cfg.LogRouting.IgnoreTraceID = true
+			cfg.BackendSubset = BackendSubsetConfig{Enabled: true, MaxEndpoints: 1}
+			cfg.RoutingKey = tt.routingKey
+			cfg.RoutingAttributes = tt.attributes
+
+			_, err := newLogsExporter(exportertest.NewNopSettings(metadata.Type), cfg)
+			if tt.wantErr {
+				require.ErrorContains(t, err, "backend_subset")
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
 }

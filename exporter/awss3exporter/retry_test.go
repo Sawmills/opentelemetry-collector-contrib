@@ -4,10 +4,12 @@
 package awss3exporter
 
 import (
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/component/componenttest"
 	"go.opentelemetry.io/collector/config/configoptional"
 	"go.opentelemetry.io/collector/consumer/consumererror"
@@ -130,4 +132,65 @@ func TestRetryResendsUnbufferedLogs(t *testing.T) {
 	}
 	require.Equal(t, first.body, last.body)
 	require.NoError(t, exp.Shutdown(t.Context()))
+}
+
+// failingBufferEncoding keeps each input before it fails to encode it, like an
+// encoder that retains its pending records for the next flush.
+type failingBufferEncoding struct {
+	component.StartFunc
+	component.ShutdownFunc
+	buffered int
+}
+
+func (e *failingBufferEncoding) MarshalLogs(plog.Logs) ([]byte, error) {
+	e.buffered++
+	return nil, errors.New("encode failed")
+}
+
+func (*failingBufferEncoding) FlushLogs() ([]byte, error) { return nil, nil }
+
+func (e *failingBufferEncoding) MarshalTraces(ptrace.Traces) ([]byte, error) {
+	e.buffered++
+	return nil, errors.New("encode failed")
+}
+
+func (*failingBufferEncoding) FlushTraces() ([]byte, error) { return nil, nil }
+
+// The encoder already holds the input when encoding fails. Sending it again
+// would store the same records twice.
+func TestRetryDoesNotBufferInputTwiceAfterEncodeFailure(t *testing.T) {
+	id := component.MustNewID("foo")
+	settings := exportertest.NewNopSettings(metadata.Type)
+
+	t.Run("logs", func(t *testing.T) {
+		cfg, _ := retryTestConfig(t)
+		cfg.Encoding = &id
+		encoding := &failingBufferEncoding{}
+		exp, err := NewFactory().CreateLogs(t.Context(), settings, cfg)
+		require.NoError(t, err)
+		require.NoError(t, exp.Start(t.Context(), hostWithExtensions{encoding: encoding}))
+
+		err = exp.ConsumeLogs(t.Context(), retryTestLogs("once"))
+		require.ErrorContains(t, err, "encode failed")
+		require.True(t, consumererror.IsPermanent(err))
+		require.Equal(t, 1, encoding.buffered)
+		require.NoError(t, exp.Shutdown(t.Context()))
+	})
+
+	t.Run("traces", func(t *testing.T) {
+		cfg, _ := retryTestConfig(t)
+		cfg.Encoding = &id
+		encoding := &failingBufferEncoding{}
+		exp, err := NewFactory().CreateTraces(t.Context(), settings, cfg)
+		require.NoError(t, err)
+		require.NoError(t, exp.Start(t.Context(), hostWithExtensions{encoding: encoding}))
+
+		traces := ptrace.NewTraces()
+		traces.ResourceSpans().AppendEmpty().ScopeSpans().AppendEmpty().Spans().AppendEmpty().SetName("span")
+		err = exp.ConsumeTraces(t.Context(), traces)
+		require.ErrorContains(t, err, "encode failed")
+		require.True(t, consumererror.IsPermanent(err))
+		require.Equal(t, 1, encoding.buffered)
+		require.NoError(t, exp.Shutdown(t.Context()))
+	})
 }

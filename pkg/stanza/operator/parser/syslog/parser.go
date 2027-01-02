@@ -221,7 +221,7 @@ func (p *Parser) buildParseFunc() (parseFunc, error) {
 			), nil
 		// Raw parsing
 		default:
-			return newFallbackParseFunc(p.newRFC5424ParseFunc(), p.newRFC3164ParseFunc()), nil
+			return newFallbackParseFunc(p.newRFC5424ParseFunc(), keepRFC3164Continuation(p.newRFC3164ParseFunc())), nil
 		}
 	case None:
 		return func(input []byte) (sl.Message, error) {
@@ -256,6 +256,31 @@ func (p *Parser) newRFC5424ParseFunc() parseFunc {
 			input = append([]byte("<0>"), input...)
 		}
 		return rfc5424.NewMachine().Parse(input)
+	}
+}
+
+// keepRFC3164Continuation gives the auto protocol the multi-line handling that parse
+// applies to the rfc3164 protocol: only the first line is parsed, and the lines after
+// it are added to the message unchanged.
+func keepRFC3164Continuation(parse parseFunc) parseFunc {
+	return func(input []byte) (sl.Message, error) {
+		index := bytes.IndexByte(input, '\n')
+		if index < 0 {
+			return parse(input)
+		}
+
+		parsed, err := parse(bytes.TrimSuffix(input[:index], []byte("\r")))
+		if err != nil {
+			return nil, err
+		}
+		if message, ok := parsed.(*rfc3164.SyslogMessage); ok && message != nil {
+			text := string(input[index:])
+			if message.Message != nil {
+				text = *message.Message + text
+			}
+			message.Message = &text
+		}
+		return parsed, nil
 	}
 }
 

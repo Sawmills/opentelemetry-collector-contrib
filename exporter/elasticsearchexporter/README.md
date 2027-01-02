@@ -417,7 +417,10 @@ attempt. The destination must accept the new string field and the absence of the
 rejected field. Enabling this option changes the indexed document representation.
 
 Payload logging must be disabled and `telemetry.preserve_error_reason` must remain
-`true`. Automatic document retries on status 400 are incompatible with this option.
+`true`. Automatic document retries on status 400 are incompatible with this option,
+in both `retry_on_status` and `retry_on_document_status`. A custom
+`bulk_response_filter_path` must keep `items.*.status`, `items.*.error.type` and
+`items.*.error.reason`.
 Metrics, traces and profiles reject the option. Other log mapping modes keep
 their current behavior.
 

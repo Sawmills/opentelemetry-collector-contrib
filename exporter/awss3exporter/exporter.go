@@ -337,12 +337,10 @@ func (e *s3Exporter) consumeLogsAdmitted(ctx context.Context, logs plog.Logs) er
 		buf, err = e.marshaler.MarshalLogs(logs)
 	}
 	e.telemetry.recordFlushComplete(ctx, e.signalType, flushMeta.reason, time.Since(flushStartedAt), err)
-	if err != nil {
-		return err
+	if err == nil {
+		uploadOpts := e.getUploadOpts(logs.ResourceLogs().At(0).Resource())
+		err = e.uploadBuffer(ctx, buf, uploadOpts, flushMeta)
 	}
-
-	uploadOpts := e.getUploadOpts(logs.ResourceLogs().At(0).Resource())
-	err = e.uploadBuffer(ctx, buf, uploadOpts, flushMeta)
 	if buffersLogs(e.marshaler) {
 		return notReplayable(err)
 	}
@@ -355,11 +353,10 @@ func (e *s3Exporter) ConsumeTraces(ctx context.Context, traces ptrace.Traces) er
 
 func (e *s3Exporter) consumeTracesAdmitted(ctx context.Context, traces ptrace.Traces) error {
 	buf, err := e.marshaler.MarshalTraces(traces)
-	if err != nil {
-		return err
+	if err == nil {
+		uploadOpts := e.getUploadOpts(traces.ResourceSpans().At(0).Resource())
+		err = e.uploadBuffer(ctx, buf, uploadOpts, flushMetadata{})
 	}
-	uploadOpts := e.getUploadOpts(traces.ResourceSpans().At(0).Resource())
-	err = e.uploadBuffer(ctx, buf, uploadOpts, flushMetadata{})
 	if buffersTraces(e.marshaler) {
 		return notReplayable(err)
 	}
@@ -367,10 +364,12 @@ func (e *s3Exporter) consumeTracesAdmitted(ctx context.Context, traces ptrace.Tr
 }
 
 // notReplayable marks a failure after the input was handed to the encoder as
-// permanent, so that retry_on_failure does not send the same input again. The
-// encoder has already drained its buffer: a second attempt would only buffer
-// the last input again and report the lost archive as delivered. Use
-// archive_recovery to retry the encoded archive itself.
+// permanent, so that retry_on_failure does not send the same input again. After
+// a failed upload the encoder has already drained its buffer: a second attempt
+// would only buffer the last input again and report the lost archive as
+// delivered. After a failed encode the encoder can still hold the input, and a
+// second attempt would store it twice. Use archive_recovery to retry the encoded
+// archive itself.
 func notReplayable(err error) error {
 	if err == nil {
 		return nil

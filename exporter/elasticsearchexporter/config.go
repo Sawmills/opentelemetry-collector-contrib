@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -351,8 +352,11 @@ func (cfg *Config) Validate() error {
 		if !cfg.TelemetrySettings.PreserveErrorReason {
 			return errors.New("mapping repair requires telemetry::preserve_error_reason")
 		}
-		if slices.Contains(cfg.Retry.RetryOnStatus, http.StatusBadRequest) {
+		if slices.Contains(cfg.Retry.RetryOnStatus, http.StatusBadRequest) || slices.Contains(cfg.Retry.RetryOnDocumentStatus, http.StatusBadRequest) {
 			return errors.New("mapping repair does not support automatic document retries on status 400")
+		}
+		if !filterPathKeepsRejectionDetails(cfg.BulkResponseFilterPath) {
+			return errors.New("mapping repair requires bulk_response_filter_path to keep items.*.status, items.*.error.type and items.*.error.reason")
 		}
 	}
 	endpoints, err := cfg.endpoints()
@@ -394,6 +398,61 @@ func (cfg *Config) Validate() error {
 	}
 
 	return nil
+}
+
+// filterPathKeepsRejectionDetails reports whether bulk responses still carry the
+// item fields that identify a mapping rejection. Log documents always use the
+// create action.
+func filterPathKeepsRejectionDetails(filterPath string) bool {
+	if filterPath == "" {
+		return true
+	}
+	var includes, excludes [][]string
+	for entry := range strings.SplitSeq(filterPath, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		if excluded, ok := strings.CutPrefix(entry, "-"); ok {
+			excludes = append(excludes, strings.Split(excluded, "."))
+		} else {
+			includes = append(includes, strings.Split(entry, "."))
+		}
+	}
+	for _, field := range [][]string{
+		{"items", "create", "status"},
+		{"items", "create", "error", "type"},
+		{"items", "create", "error", "reason"},
+	} {
+		selects := func(pattern []string) bool { return filterPathSelects(pattern, field) }
+		if len(includes) > 0 && !slices.ContainsFunc(includes, selects) || slices.ContainsFunc(excludes, selects) {
+			return false
+		}
+	}
+	return true
+}
+
+// filterPathSelects reports whether an Elasticsearch filter_path pattern selects
+// the field or one of its parents. "*" matches within one path segment and "**"
+// matches one or more segments.
+func filterPathSelects(pattern, field []string) bool {
+	if len(pattern) == 0 {
+		return true
+	}
+	if pattern[0] == "**" {
+		for i := range field {
+			if filterPathSelects(pattern[1:], field[i+1:]) {
+				return true
+			}
+		}
+		return false
+	}
+	if len(field) == 0 {
+		return false
+	}
+	segment := "^" + strings.ReplaceAll(regexp.QuoteMeta(pattern[0]), `\*`, ".*") + "$"
+	matched, err := regexp.MatchString(segment, field[0])
+	return err == nil && matched && filterPathSelects(pattern[1:], field[1:])
 }
 
 // allowedMappingModes returns a map from canonical mapping mode names to MappingModes.

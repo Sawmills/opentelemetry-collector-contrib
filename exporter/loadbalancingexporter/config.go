@@ -20,6 +20,8 @@ import (
 	"go.opentelemetry.io/collector/confmap"
 	"go.opentelemetry.io/collector/exporter/exporterhelper"
 	"go.opentelemetry.io/collector/exporter/otlpexporter"
+
+	"github.com/open-telemetry/opentelemetry-collector-contrib/exporter/loadbalancingexporter/internal/metadata"
 )
 
 type routingKey int
@@ -434,6 +436,13 @@ func (cfg *Config) centralQueueByteBatchingEnabled() bool {
 }
 
 func (cfg *Config) Validate() error {
+	// routing_attributes only has meaning when routing_key=attributes.
+	if cfg.RoutingKey == attrRoutingStr && len(cfg.RoutingAttributes) == 0 {
+		return fmt.Errorf("routing_attributes must be specified when routing_key is %q", attrRoutingStr)
+	}
+	if cfg.RoutingKey != attrRoutingStr && len(cfg.RoutingAttributes) > 0 {
+		return fmt.Errorf("routing_attributes can only be used when routing_key is %q; got %q. Remove routing_attributes or set routing_key to %q", attrRoutingStr, cfg.RoutingKey, attrRoutingStr)
+	}
 	if err := cfg.PayloadCodec.Validate(); err != nil {
 		return err
 	}
@@ -504,7 +513,7 @@ func (c CentralQueueConfig) Validate() error {
 		if !c.Enabled {
 			return errors.New("central_queue.fallback_exporter requires central_queue.enabled=true")
 		}
-		if c.FallbackExporter.Type().String() == "loadbalancing" {
+		if fallbackType := c.FallbackExporter.Type(); fallbackType == metadata.Type || fallbackType == metadata.DeprecatedType {
 			return errors.New("central_queue.fallback_exporter must be a destination exporter, not another loadbalancing exporter")
 		}
 	}

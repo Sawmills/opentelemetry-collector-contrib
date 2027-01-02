@@ -182,9 +182,9 @@ func (tCtx *TransformContext) GetLogRecord() plog.LogRecord {
 	return tCtx.logRecord
 }
 
-// GetCache returns the cache from the TransformContext.
+// GetCache returns the cache from the TransformContext, or the shared cache set by WithCache.
 func (tCtx *TransformContext) GetCache() pcommon.Map {
-	return tCtx.cache
+	return getCache(tCtx)
 }
 
 // CacheBodyStringIfNeeded stores a serialized body string for composite log bodies.

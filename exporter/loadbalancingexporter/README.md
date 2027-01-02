@@ -20,7 +20,7 @@
 
 This is an exporter that will consistently export spans, logs, and metrics depending on the `routing_key` configured. This ensures data from the same source is always routed to the same backend, enabling stateful downstream processing like log reduction, throttling, and tail-based sampling.
 
-Logs are exported based on the `traceID` (if it's present) or an auto-generated `traceID` by default. Set `log_routing.ignore_trace_id` to route logs using an auto-generated `traceID` even when logs have a `traceID`. To route logs by `service`, `resource` or `attributes` instead, set `routing_key` explicitly; these keys are not supported for logs together with `central_queue`.
+Logs are exported based on the `traceID` (if it's present) or an auto-generated `traceID` by default. Set `log_routing.ignore_trace_id` to route logs using an auto-generated `traceID` even when logs have a `traceID`. To route logs by `service`, `resource` or `attributes` instead, set `routing_key` explicitly; these keys are not supported for logs together with `central_queue` or `backend_subset`.
 
 > [!NOTE]
 > The exporter type has been renamed from `loadbalancing` to `load_balancing` to follow the lower_snake_case naming convention. The old name `loadbalancing` is preserved as a deprecated alias, but users should migrate configuration to use `load_balancing:`.

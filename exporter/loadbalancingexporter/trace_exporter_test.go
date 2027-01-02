@@ -689,6 +689,46 @@ func TestConsumeTracesReroutesEndpointLocalFailure(t *testing.T) {
 	}, metricdatatest.IgnoreTimestamp())
 }
 
+// The unparseable metric counts once per trace per batch, and a reroute sends the
+// same batch again.
+func TestConsumeTracesRerouteCountsUnparseableTracestateOnce(t *testing.T) {
+	ts, tb, telemetry := getTelemetryAssetsWithReader(t)
+	cfg := randomnessConfig()
+	enableEndpointHealth(cfg)
+
+	calls := 0
+	componentFactory := func(context.Context, string) (component.Component, error) {
+		return newMockTracesExporter(func(context.Context, ptrace.Traces) error {
+			calls++
+			if calls == 1 {
+				return status.Error(codes.Unavailable, "backend unavailable")
+			}
+			return nil
+		}), nil
+	}
+	lb, err := newLoadBalancer(ts.Logger, cfg, componentFactory, tb)
+	require.NoError(t, err)
+	endpoints := []string{"endpoint-1:4317", "endpoint-2:4317"}
+	lb.endpointHealth.reconcile(endpoints)
+	lb.ring = newHashRing(endpoints)
+	lb.addMissingExporters(t.Context(), endpoints)
+
+	p, err := newTracesExporter(ts, cfg)
+	require.NoError(t, err)
+	p.loadBalancer = lb
+
+	td := ptrace.NewTraces()
+	span := td.ResourceSpans().AppendEmpty().ScopeSpans().AppendEmpty().Spans().AppendEmpty()
+	span.SetTraceID(pcommon.TraceID{1, 2, 3, 4})
+	span.TraceState().FromRaw("ot=rv:aabbccddeeff00,Vendor=up")
+	require.NoError(t, p.ConsumeTraces(t.Context(), td))
+
+	require.Equal(t, 2, calls)
+	metadatatest.AssertEqualLoadbalancerRandomnessTracestateUnparseable(t, telemetry,
+		[]metricdata.DataPoint[int64]{{Value: 1}},
+		metricdatatest.IgnoreTimestamp())
+}
+
 func TestConsumeTracesRerouteFailurePreservesOriginalError(t *testing.T) {
 	ts, tb := getTelemetryAssets(t)
 	cfg := serviceBasedRoutingConfig()

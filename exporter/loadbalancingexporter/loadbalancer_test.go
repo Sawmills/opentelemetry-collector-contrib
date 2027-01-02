@@ -23,6 +23,7 @@ import (
 	"go.opentelemetry.io/collector/exporter/exportertest"
 	"go.opentelemetry.io/collector/exporter/otlpexporter"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata/metricdatatest"
@@ -3007,4 +3008,63 @@ func (c *blockingShutdownComponent) Shutdown(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// The log and metric exporters skip their shutdown when they never started, so
+// a failed start must release the endpoint health callbacks itself.
+func TestStartFailureUnregistersEndpointHealthCallbacks(t *testing.T) {
+	ts, tb, telemetry := getTelemetryAssetsWithReader(t)
+	cfg := simpleConfig()
+	enableEndpointHealth(cfg)
+	lb, err := newLoadBalancer(ts.Logger, cfg, nil, tb)
+	require.NoError(t, err)
+	startErr := errors.New("no cluster")
+	lb.res = &mockResolver{onStart: func(context.Context) error { return startErr }}
+
+	require.ErrorIs(t, lb.Start(t.Context(), componenttest.NewNopHost()), startErr)
+
+	_, err = telemetry.GetMetric("otelcol_loadbalancer_backends")
+	require.Error(t, err, "a failed start must not keep reporting backends")
+}
+
+func TestPartialCallbackRegistrationFailureUnregistersCallbacks(t *testing.T) {
+	ts, _, telemetry := getTelemetryAssetsWithReader(t)
+	registerErr := errors.New("no more callbacks")
+	ts.MeterProvider = &limitedCallbackMeterProvider{MeterProvider: ts.MeterProvider, allowed: 1, err: registerErr}
+	tb, err := metadata.NewTelemetryBuilder(ts.TelemetrySettings)
+	require.NoError(t, err)
+	cfg := simpleConfig()
+	enableEndpointHealth(cfg)
+	lb, err := newLoadBalancer(ts.Logger, cfg, nil, tb)
+	require.NoError(t, err)
+	lb.endpointHealth.reconcile([]string{"endpoint-1:4317"})
+
+	require.ErrorIs(t, lb.Start(t.Context(), componenttest.NewNopHost()), registerErr)
+
+	_, err = telemetry.GetMetric("otelcol_loadbalancer_backend_state")
+	require.Error(t, err, "a failed start must not keep reporting backend state")
+}
+
+// limitedCallbackMeterProvider fails callback registrations after the allowed count.
+type limitedCallbackMeterProvider struct {
+	metric.MeterProvider
+	allowed int
+	err     error
+}
+
+func (p *limitedCallbackMeterProvider) Meter(name string, opts ...metric.MeterOption) metric.Meter {
+	return &limitedCallbackMeter{Meter: p.MeterProvider.Meter(name, opts...), provider: p}
+}
+
+type limitedCallbackMeter struct {
+	metric.Meter
+	provider *limitedCallbackMeterProvider
+}
+
+func (m *limitedCallbackMeter) RegisterCallback(f metric.Callback, instruments ...metric.Observable) (metric.Registration, error) {
+	if m.provider.allowed == 0 {
+		return nil, m.provider.err
+	}
+	m.provider.allowed--
+	return m.Meter.RegisterCallback(f, instruments...)
 }

@@ -122,6 +122,11 @@ func (e *traceExporterImp) consumeTraces(ctx context.Context, td ptrace.Traces, 
 		return e.consumeTracesPerSpan(ctx, td, rerouteAttempt, spanTraceIDIdentifier)
 	case randomnessRouting:
 		return e.consumeTracesPerSpan(ctx, td, rerouteAttempt, func(span ptrace.Span) []byte {
+			if rerouteAttempt > 0 {
+				// The first attempt already counted unparseable tracestates.
+				identifier, _ := spanRandomnessIdentifier(span)
+				return identifier
+			}
 			return e.randomnessIdentifier(ctx, span)
 		})
 	}
@@ -209,6 +214,16 @@ func spanTraceIDIdentifier(span ptrace.Span) []byte {
 // randomness derived from the trace ID, mirroring the W3C/OTel sampling specification. Traces
 // sharing an rv route to the same backend; traces without one keep per-trace locality.
 func (e *traceExporterImp) randomnessIdentifier(ctx context.Context, span ptrace.Span) []byte {
+	identifier, lostRValue := spanRandomnessIdentifier(span)
+	if lostRValue {
+		e.telemetry.LoadbalancerRandomnessTracestateUnparseable.Add(ctx, 1)
+	}
+	return identifier
+}
+
+// spanRandomnessIdentifier returns the routing identifier, and whether a parse
+// failure discarded an explicit randomness value.
+func spanRandomnessIdentifier(span ptrace.Span) (identifier []byte, lostRValue bool) {
 	if raw := span.TraceState().AsRaw(); raw != "" {
 		w3c, err := sampling.NewW3CTraceState(raw)
 		if rnd, ok := w3c.OTelValue().RValueRandomness(); ok {
@@ -218,7 +233,7 @@ func (e *traceExporterImp) randomnessIdentifier(ctx context.Context, span ptrace
 			// anywhere in the ot section (an invalid value char such as th:0!,
 			// or bad structure) or a W3C header-level error discards the rv and
 			// falls through to trace ID randomness below.
-			return []byte(rnd.RValue())
+			return []byte(rnd.RValue()), false
 		}
 		if err != nil && rawTraceStateHasRValue(raw) {
 			// The parse failed and discarded an rv the raw header carried, so the
@@ -227,11 +242,11 @@ func (e *traceExporterImp) randomnessIdentifier(ctx context.Context, span ptrace
 			// limit) and ot-section syntax errors (such as th:0!). A parse failure
 			// with no rv is not counted; the trace would have routed by trace ID
 			// regardless.
-			e.telemetry.LoadbalancerRandomnessTracestateUnparseable.Add(ctx, 1)
+			lostRValue = true
 		}
 	}
 	rnd := sampling.TraceIDToRandomness(span.TraceID())
-	return []byte(rnd.RValue())
+	return []byte(rnd.RValue()), lostRValue
 }
 
 // rawTraceStateHasRValue reports whether a tracestate header appears to carry an explicit

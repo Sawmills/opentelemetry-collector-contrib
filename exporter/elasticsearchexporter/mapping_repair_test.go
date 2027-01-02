@@ -138,6 +138,57 @@ func TestMappingRepairRefusesAutomatic400Retries(t *testing.T) {
 	require.ErrorContains(t, err, "400")
 }
 
+func TestMappingRepairRefusesAutomatic400DocumentRetries(t *testing.T) {
+	config := mappingRepairConfig()
+	config.Retry.RetryOnStatus = []int{429}
+	config.Retry.RetryOnDocumentStatus = []int{400}
+
+	err := config.Validate()
+
+	require.ErrorContains(t, err, "400")
+}
+
+func TestMappingRepairRequiresErrorDetailsInResponse(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		filterPath string
+		wantErr    bool
+	}{
+		{name: "default"},
+		{name: "explicit fields", filterPath: "items.*.status, items.*.error.type,items.*.error.reason"},
+		{name: "whole error", filterPath: "items.*._index,items.*.status,items.*.error"},
+		{name: "whole items", filterPath: "items"},
+		{name: "wildcard error fields", filterPath: "items.*.status,items.*.error.*"},
+		{name: "any depth", filterPath: "**.status,**.error"},
+		{name: "create action", filterPath: "items.create"},
+		{name: "unrelated exclusion", filterPath: "items,-items.*._shards"},
+		{name: "only an unrelated exclusion", filterPath: "-items.*._shards,"},
+		{name: "other action", filterPath: "items.index", wantErr: true},
+		{name: "any depth below error", filterPath: "items.*.status,items.*.error.type,items.*.error.**.reason", wantErr: true},
+		{name: "character class", filterPath: "items.*.status,items.*.error.type,items.*.error.[r]eason", wantErr: true},
+		{name: "question mark", filterPath: "items.*.status,items.*.error.type,items.*.error.reaso?", wantErr: true},
+		{name: "excluded by wildcard", filterPath: "items,-**.reason", wantErr: true},
+		{name: "excluded parent", filterPath: "-items.*.error", wantErr: true},
+		{name: "no reason", filterPath: "items.*.status,items.*.error.type", wantErr: true},
+		{name: "no type", filterPath: "items.*.status,items.*.error.reason", wantErr: true},
+		{name: "no status", filterPath: "items.*.error", wantErr: true},
+		{name: "excluded reason", filterPath: "items,-items.*.error.reason", wantErr: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			config := mappingRepairConfig()
+			config.BulkResponseFilterPath = tt.filterPath
+
+			err := config.Validate()
+
+			if tt.wantErr {
+				require.ErrorContains(t, err, "bulk_response_filter_path")
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestMappingRepairRefusesMetricsExporter(t *testing.T) {
 	config := mappingRepairConfig()
 	settings := metadatatest.NewSettings(componenttest.NewTelemetry())

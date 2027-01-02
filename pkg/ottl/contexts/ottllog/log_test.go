@@ -1025,3 +1025,20 @@ func Test_WithCache(t *testing.T) {
 		},
 	})
 }
+
+func Test_GetCache_UsesSharedCache(t *testing.T) {
+	shared := pcommon.NewMap()
+	shared.PutStr("key", "shared")
+	tCtx := NewTransformContext(plog.NewResourceLogs(), plog.NewScopeLogs(), plog.NewLogRecord(), WithCache(&shared))
+
+	value, ok := tCtx.GetCache().Get("key")
+	require.True(t, ok)
+	assert.Equal(t, "shared", value.Str())
+
+	tCtx.GetCache().PutStr("written", "through accessor")
+	tCtx.Close()
+
+	value, ok = shared.Get("written")
+	require.True(t, ok, "a write through GetCache must outlive the pooled context")
+	assert.Equal(t, "through accessor", value.Str())
+}

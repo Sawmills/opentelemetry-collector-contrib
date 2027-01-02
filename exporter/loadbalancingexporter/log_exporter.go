@@ -144,6 +144,9 @@ func newLogsExporter(params exporter.Settings, cfg component.Config) (*logExport
 	if logExporter.routingKey != traceIDRouting && cfg.(*Config).CentralQueue.Enabled {
 		return nil, fmt.Errorf("routing_key %q is not supported for logs with central_queue enabled", cfg.(*Config).RoutingKey)
 	}
+	if logExporter.routingKey != traceIDRouting && cfg.(*Config).BackendSubset.Enabled {
+		return nil, fmt.Errorf("routing_key %q is not supported for logs with backend_subset enabled", cfg.(*Config).RoutingKey)
+	}
 	if logExporter.maxRetryAge == 0 {
 		logExporter.maxRetryAge = defaultCentralQueueMaxRetryAge
 	}

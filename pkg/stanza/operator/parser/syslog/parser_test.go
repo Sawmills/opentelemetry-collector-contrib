@@ -365,6 +365,19 @@ func TestSyslogAutoProtocolMatchesSpecificProtocolParsing(t *testing.T) {
 				cfg.Location = "UTC"
 			},
 		},
+		{
+			name:             "RFC3164Multiline",
+			specificProtocol: syslog.RFC3164,
+			body:             fmt.Sprintf("<34>%s 1.2.3.4 apache_server: first line\r\nstack trace\n continuation", ts.Format("Jan _2 15:04:05")),
+			configure: func(cfg *syslog.Config) {
+				cfg.Location = "UTC"
+			},
+		},
+		{
+			name:             "RFC5424Multiline",
+			specificProtocol: syslog.RFC5424,
+			body:             "<86>1 2015-08-05T21:58:59.693Z 192.168.2.132 SecureAuth0 23108 ID52020 - first line\nstack trace continuation",
+		},
 	}
 
 	for _, tt := range tests {

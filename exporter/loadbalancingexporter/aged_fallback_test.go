@@ -324,7 +324,8 @@ func TestCentralQueueAgedFallbackConfiguration(t *testing.T) {
 	}{
 		{name: "negative age", age: -time.Second, enabled: true},
 		{name: "fallback without queue", target: "otlp_grpc/customer"},
-		{name: "fallback loop", enabled: true, target: "loadbalancing/other"},
+		{name: "fallback loop", enabled: true, target: "load_balancing/other"},
+		{name: "fallback loop with deprecated type", enabled: true, target: "loadbalancing/other"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := factory.CreateDefaultConfig().(*loadbalancingexporter.Config)
