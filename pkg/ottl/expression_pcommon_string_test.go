@@ -101,14 +101,14 @@ func TestPcommonStringLikeGetterUsesValueWithoutBoxing(t *testing.T) {
 				standard: StandardStringLikeGetter[any]{},
 			}
 
-			got, err := getter.Get(t.Context(), nil)
+			got, ok, err := getter.Get(t.Context(), nil)
 			require.NoError(t, err)
 			if tt.want == nil {
-				require.Nil(t, got)
+				require.False(t, ok)
 				return
 			}
-			require.NotNil(t, got)
-			require.Equal(t, *tt.want, *got)
+			require.True(t, ok)
+			require.Equal(t, *tt.want, got)
 		})
 	}
 }
@@ -120,7 +120,7 @@ func TestPcommonStringLikeGetterPreservesLookupError(t *testing.T) {
 		standard: StandardStringLikeGetter[any]{},
 	}
 
-	_, err := g.Get(t.Context(), nil)
+	_, _, err := g.Get(t.Context(), nil)
 
 	require.ErrorIs(t, err, lookupErr)
 }
@@ -136,9 +136,10 @@ func TestNewStandardStringLikeGetterUsesPcommonValue(t *testing.T) {
 	require.NoError(t, err)
 	_, ok := g.(standardStringLikeGetterWithPcommonValue[any])
 	require.True(t, ok)
-	got, err := g.Get(t.Context(), nil)
+	got, ok, err := g.Get(t.Context(), nil)
 	require.NoError(t, err)
-	require.Equal(t, "hello", *got)
+	require.True(t, ok)
+	require.Equal(t, "hello", got)
 }
 
 func TestNewStandardPMapGetterUsesPcommonValue(t *testing.T) {

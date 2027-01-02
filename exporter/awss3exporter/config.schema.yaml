@@ -25,6 +25,8 @@ $defs:
     description: S3UploaderConfig contains aws s3 uploader related config to controls things like bucket, prefix, batching, connections, retries, etc.
     type: object
     properties:
+      access_key:
+        $ref: go.opentelemetry.io/collector/config/configopaque.string
       access_key_id:
         description: AccessKeyID is the legacy static AWS access key used by generated configs.
         type: string
@@ -85,6 +87,8 @@ $defs:
       secret_access_key:
         description: SecretAccessKey is the legacy static AWS secret used by generated configs.
         type: string
+      secret_key:
+        $ref: go.opentelemetry.io/collector/config/configopaque.string
       server_side_encryption:
         description: ServerSideEncryption is the legacy SSE setting used by generated configs.
         type: string
@@ -113,6 +117,8 @@ properties:
     type: integer
   resource_attrs_to_s3:
     $ref: resource_attrs_to_s_3
+  retry_on_failure:
+    $ref: go.opentelemetry.io/collector/config/configretry.back_off_config
   route_by_attribute:
     $ref: route_by_attribute
   s3uploader:

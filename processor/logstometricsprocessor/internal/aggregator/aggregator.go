@@ -11,9 +11,9 @@ import (
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/pmetric"
+	"go.opentelemetry.io/collector/pdata/xpdata/xhash"
 
 	"github.com/open-telemetry/opentelemetry-collector-contrib/pkg/ottl"
-	"github.com/open-telemetry/opentelemetry-collector-contrib/pkg/pdatautil"
 	"github.com/open-telemetry/opentelemetry-collector-contrib/processor/logstometricsprocessor/internal/metadata"
 	"github.com/open-telemetry/opentelemetry-collector-contrib/processor/logstometricsprocessor/internal/model"
 )
@@ -199,7 +199,7 @@ func (a *Aggregator[K]) aggregateInt(
 	v int64,
 ) error {
 	resID := a.getResourceID(resAttrs)
-	attrID := pdatautil.MapHash(srcAttrs)
+	attrID := xhash.MapHash(srcAttrs)
 	if _, ok := a.sums[md.Key]; !ok {
 		a.sums[md.Key] = make(map[[16]byte]map[[16]byte]*sumDP)
 	}
@@ -219,7 +219,7 @@ func (a *Aggregator[K]) aggregateDouble(
 	v float64,
 ) error {
 	resID := a.getResourceID(resAttrs)
-	attrID := pdatautil.MapHash(srcAttrs)
+	attrID := xhash.MapHash(srcAttrs)
 	if _, ok := a.sums[md.Key]; !ok {
 		a.sums[md.Key] = make(map[[16]byte]map[[16]byte]*sumDP)
 	}
@@ -239,7 +239,7 @@ func (a *Aggregator[K]) aggregateGauge(
 	v any,
 ) error {
 	resID := a.getResourceID(resAttrs)
-	attrID := pdatautil.MapHash(srcAttrs)
+	attrID := xhash.MapHash(srcAttrs)
 	if _, ok := a.gauges[md.Key]; !ok {
 		a.gauges[md.Key] = make(map[[16]byte]map[[16]byte]*gaugeDP)
 	}
@@ -263,7 +263,7 @@ func (a *Aggregator[K]) aggregateValueCount(
 		return nil
 	}
 	resID := a.getResourceID(resAttrs)
-	attrID := pdatautil.MapHash(srcAttrs)
+	attrID := xhash.MapHash(srcAttrs)
 	if _, ok := a.valueCounts[md.Key]; !ok {
 		a.valueCounts[md.Key] = make(map[[16]byte]map[[16]byte]*valueCountDP)
 	}
@@ -278,7 +278,7 @@ func (a *Aggregator[K]) aggregateValueCount(
 }
 
 func (a *Aggregator[K]) getResourceID(resourceAttrs pcommon.Map) [16]byte {
-	resID := pdatautil.MapHash(resourceAttrs)
+	resID := xhash.MapHash(resourceAttrs)
 	if _, ok := a.smLookup[resID]; !ok {
 		destResourceMetric := a.result.ResourceMetrics().AppendEmpty()
 		destResAttrs := destResourceMetric.Resource().Attributes()

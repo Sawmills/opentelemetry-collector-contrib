@@ -144,7 +144,7 @@ func TestIsValidJSONPropagatesGetterFailure(t *testing.T) {
 func TestIsValidJSONRejectsIncorrectFactoryArguments(t *testing.T) {
 	factory := ottlfuncs.NewIsValidJSONFactory[any]()
 
-	_, err := factory.CreateFunction(ottl.FunctionContext{}, &ottlfuncs.IsStringArguments[any]{})
+	_, err := factory.CreateFunction(ottl.FunctionContext{}, &struct{}{})
 
 	require.ErrorContains(t, err, "IsValidJSONFactory args must be of type")
 }

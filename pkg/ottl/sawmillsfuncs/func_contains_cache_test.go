@@ -21,7 +21,7 @@ func newContainsLogContext(value string) (*ottllog.TransformContext, ottl.String
 	sl := rl.ScopeLogs().AppendEmpty()
 	lr := sl.LogRecords().AppendEmpty()
 	lr.Body().SetStr(value)
-	tCtx := ottllog.NewTransformContextPtr(rl, sl, lr)
+	tCtx := ottllog.NewTransformContext(rl, sl, lr)
 	getter := ottl.StandardStringGetter[*ottllog.TransformContext]{Getter: func(_ context.Context, tc *ottllog.TransformContext) (any, error) {
 		return tc.GetLogRecord().Body().Str(), nil
 	}}
@@ -103,7 +103,7 @@ func BenchmarkContainsUnicodePerRecord(b *testing.B) {
 					b.ReportAllocs()
 					b.ResetTimer()
 					for b.Loop() {
-						tc = ottllog.NewTransformContextPtr(rl, sl, lr)
+						tc = ottllog.NewTransformContext(rl, sl, lr)
 						for range count {
 							_, _ = fn(b.Context(), tc)
 						}

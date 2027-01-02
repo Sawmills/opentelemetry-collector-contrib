@@ -57,11 +57,12 @@ func TestNewHandlerThreadsAckSettings(t *testing.T) {
 	telemetryBuilder, _ := metadata.NewTelemetryBuilder(settings.TelemetrySettings)
 
 	h, err := NewHandler(ctx, settings, telemetryBuilder, client, "client-id",
-		"projects/my-project/subscriptions/otlp", 123, 2*time.Second,
+		"projects/my-project/subscriptions/otlp",
+		&FlowControlConfig{StreamAckDeadline: 123 * time.Second, TriggerAckBatchDuration: 2 * time.Second},
 		func(context.Context, *pubsubpb.ReceivedMessage) error { return nil })
 	require.NoError(t, err)
-	assert.Equal(t, int32(123), h.streamAckDeadlineSeconds)
-	assert.Equal(t, 2*time.Second, h.ackBatchWait)
+	assert.Equal(t, 123*time.Second, h.flowControlConfig.StreamAckDeadline)
+	assert.Equal(t, 2*time.Second, h.flowControlConfig.TriggerAckBatchDuration)
 }
 
 // TestNewHandlerFallsBackToDefaults verifies non-positive values fall back to
@@ -74,11 +75,11 @@ func TestNewHandlerFallsBackToDefaults(t *testing.T) {
 	telemetryBuilder, _ := metadata.NewTelemetryBuilder(settings.TelemetrySettings)
 
 	h, err := NewHandler(ctx, settings, telemetryBuilder, client, "client-id",
-		"projects/my-project/subscriptions/otlp", 0, 0,
+		"projects/my-project/subscriptions/otlp", &FlowControlConfig{},
 		func(context.Context, *pubsubpb.ReceivedMessage) error { return nil })
 	require.NoError(t, err)
-	assert.Equal(t, fallbackStreamAckDeadlineSeconds, h.streamAckDeadlineSeconds)
-	assert.Equal(t, fallbackAckBatchWait, h.ackBatchWait)
+	assert.Equal(t, fallbackStreamAckDeadline, h.flowControlConfig.StreamAckDeadline)
+	assert.Equal(t, fallbackAckBatchWait, h.flowControlConfig.TriggerAckBatchDuration)
 }
 
 // TestHandlerAcksPublishedMessage is an end-to-end check against the pstest fake:
@@ -93,7 +94,8 @@ func TestHandlerAcksPublishedMessage(t *testing.T) {
 
 	var consumed atomic.Int32
 	h, err := NewHandler(ctx, settings, telemetryBuilder, client, "client-id",
-		"projects/my-project/subscriptions/otlp", 60, 10*time.Millisecond,
+		"projects/my-project/subscriptions/otlp",
+		&FlowControlConfig{StreamAckDeadline: 60 * time.Second, TriggerAckBatchDuration: 10 * time.Millisecond},
 		func(context.Context, *pubsubpb.ReceivedMessage) error {
 			consumed.Add(1)
 			return nil
@@ -111,17 +113,19 @@ func TestHandlerAcksPublishedMessage(t *testing.T) {
 	h.CancelNow()
 }
 
-func TestCancelStream(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	srv := pstest.NewServer()
-	defer srv.Close()
+func createHandler(ctx context.Context, t *testing.T) (cleanupFn func(), srv *pstest.Server, handler *StreamHandler) {
+	srv = pstest.NewServer()
 
 	var copts []option.ClientOption
 	var dialOpts []grpc.DialOption
 	conn, err := grpc.NewClient(srv.Addr, append(dialOpts, grpc.WithTransportCredentials(insecure.NewCredentials()))...)
 	assert.NoError(t, err)
-	defer func() { assert.NoError(t, conn.Close()) }()
+
+	cleanupFn = func() {
+		assert.NoError(t, srv.Close())
+		assert.NoError(t, conn.Close())
+	}
+
 	copts = append(copts, option.WithGRPCConn(conn))
 	_, err = srv.GServer.CreateTopic(ctx, &pubsubpb.Topic{
 		Name: "projects/my-project/topics/otlp",
@@ -139,13 +143,21 @@ func TestCancelStream(t *testing.T) {
 
 	client, err := pubsub.NewSubscriptionAdminClient(ctx, copts...)
 	assert.NoError(t, err)
-
-	handler, err := NewHandler(ctx, settings, telemetryBuilder, client, "client-id", "projects/my-project/subscriptions/otlp",
-		60, 10*time.Millisecond,
+	handler, err = NewHandler(ctx, settings, telemetryBuilder, client, "client-id", "projects/my-project/subscriptions/otlp",
+		&FlowControlConfig{StreamAckDeadline: 60 * time.Second, TriggerAckBatchDuration: 10 * time.Millisecond},
 		func(context.Context, *pubsubpb.ReceivedMessage) error {
 			return nil
 		})
 	assert.NoError(t, err)
+	return cleanupFn, srv, handler
+}
+
+func TestCancelStream(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cleanupFn, srv, handler := createHandler(ctx, t)
+	defer cleanupFn()
+
 	srv.Publish("projects/my-project/topics/otlp", []byte{}, map[string]string{
 		"ce-type":      "org.opentelemetry.otlp.traces.v1",
 		"content-type": "application/protobuf",

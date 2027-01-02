@@ -111,7 +111,7 @@ func executeJSONStatement(ctx context.Context, body, statement string) (plog.Log
 	scopeLogs := resourceLogs.ScopeLogs().AppendEmpty()
 	record := scopeLogs.LogRecords().AppendEmpty()
 	record.Body().SetStr(body)
-	transformContext := ottllog.NewTransformContextPtr(resourceLogs, scopeLogs, record)
+	transformContext := ottllog.NewTransformContext(resourceLogs, scopeLogs, record)
 	defer transformContext.Close()
 	sequence := ottl.NewStatementSequence(statements, settings)
 	return record, sequence.Execute(ctx, transformContext)

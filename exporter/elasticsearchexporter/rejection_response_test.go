@@ -66,7 +66,7 @@ func runRejectionResponseFixtureWithFactory(t *testing.T, logs plog.Logs, respon
 	var mu sync.Mutex
 	var requests []string
 	var requestQueries []string
-	server := newESTestServerBulkHandlerFunc(t, func(w http.ResponseWriter, r *http.Request) {
+	server := newESTestServerBulkHandlerFunc(t, "", func(w http.ResponseWriter, r *http.Request) {
 		var reader io.Reader = r.Body
 		if r.Header.Get("Content-Encoding") == "gzip" {
 			gz, err := gzip.NewReader(r.Body)
@@ -230,7 +230,7 @@ func TestRejectionResponsePrivacyAndCoverage(t *testing.T) {
 		{name: "opensearch_header", response: `{"items":[{"create":{"status":400,"error":{"type":"document_parsing_exception","reason":"failed to parse field [error] of type [text] in document with id 'SYNTHETIC-ID'. Preview of field's value: 'SYNTHETIC-SECRET'"}}}]}`, wantStatus: "400", wantField: "error", wantExpected: "text", wantKind: "map", wantSource: "log"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			result := runRejectionResponseFixture(t, oneRejectionLog(), []rejectionHTTPResponse{{body: test.response}}, func(config *Config) { config.PreserveErrorReason = !test.strip })
+			result := runRejectionResponseFixture(t, oneRejectionLog(), []rejectionHTTPResponse{{body: test.response}}, func(config *Config) { config.TelemetrySettings.PreserveErrorReason = !test.strip })
 			require.NoError(t, result.err)
 			require.Equal(t, int64(1), result.failed)
 			require.Len(t, result.points, 1)

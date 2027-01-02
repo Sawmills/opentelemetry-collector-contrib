@@ -26,7 +26,7 @@ import (
 )
 
 func TestTranslationStrategyValidation(t *testing.T) {
-	t.Cleanup(testutil.SetFeatureGateForTest(t, enableSendingRW2FeatureGate, true))
+	t.Cleanup(testutil.SetFeatureGateForTest(t, metadata.ExporterPrometheusremotewritexporterEnableSendingRW2FeatureGate, true))
 	for _, tc := range []struct {
 		strategy otlptranslator.TranslationStrategyOption
 		protocol remoteapi.WriteMessageType
@@ -56,7 +56,7 @@ func TestTranslationStrategyValidation(t *testing.T) {
 }
 
 func TestNoTranslationRemoteWriteV2(t *testing.T) {
-	t.Cleanup(testutil.SetFeatureGateForTest(t, enableSendingRW2FeatureGate, true))
+	t.Cleanup(testutil.SetFeatureGateForTest(t, metadata.ExporterPrometheusremotewritexporterEnableSendingRW2FeatureGate, true))
 	var received []byte
 	var mu sync.Mutex
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

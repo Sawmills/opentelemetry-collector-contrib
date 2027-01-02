@@ -121,9 +121,12 @@ type stringTestCustomGetter struct {
 	calls int
 }
 
-func (g *stringTestCustomGetter) Get(context.Context, any) (*string, error) {
+func (g *stringTestCustomGetter) Get(context.Context, any) (string, bool, error) {
 	g.calls++
-	return g.value, g.err
+	if g.value == nil {
+		return "", false, g.err
+	}
+	return *g.value, true, g.err
 }
 
 func TestStringCustomGetter(t *testing.T) {
@@ -149,7 +152,7 @@ func TestStringGetterErrorAndCallCount(t *testing.T) {
 	sentinel := errors.New("getter failed")
 	calls := 0
 	getter := ottl.StandardStringLikeGetter[any]{Getter: func(context.Context, any) (any, error) { calls++; return nil, sentinel }}
-	_, want := getter.Get(t.Context(), nil)
+	_, _, want := getter.Get(t.Context(), nil)
 	calls = 0
 	got, err := stringFunc[any](getter)(t.Context(), nil)
 	require.Nil(t, got)
@@ -184,7 +187,7 @@ func TestStringStandardConversionParity(t *testing.T) {
 		t.Run(fmt.Sprintf("%T", value), func(t *testing.T) {
 			calls := 0
 			getter := ottl.StandardStringLikeGetter[any]{Getter: func(context.Context, any) (any, error) { calls++; return value, nil }}
-			expected, wantErr := getter.Get(t.Context(), nil)
+			expected, found, wantErr := getter.Get(t.Context(), nil)
 			calls = 0
 			got, err := stringFunc[any](getter)(t.Context(), nil)
 			require.Equal(t, 1, calls)
@@ -195,10 +198,10 @@ func TestStringStandardConversionParity(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			if expected == nil {
+			if !found {
 				require.Nil(t, got)
 			} else {
-				require.Equal(t, *expected, got)
+				require.Equal(t, expected, got)
 			}
 		})
 	}
@@ -208,9 +211,8 @@ type stringEmbeddedGetter struct {
 	ottl.StandardStringLikeGetter[any]
 }
 
-func (stringEmbeddedGetter) Get(context.Context, any) (*string, error) {
-	value := "overridden"
-	return &value, nil
+func (stringEmbeddedGetter) Get(context.Context, any) (string, bool, error) {
+	return "overridden", true, nil
 }
 
 func TestStringEmbeddedGetterOverride(t *testing.T) {
@@ -233,7 +235,7 @@ func BenchmarkStringLogAttribute(b *testing.B) {
 	sl := rl.ScopeLogs().AppendEmpty()
 	lr := sl.LogRecords().AppendEmpty()
 	lr.Attributes().PutStr("status", "completed")
-	tc := ottllog.NewTransformContextPtr(rl, sl, lr)
+	tc := ottllog.NewTransformContext(rl, sl, lr)
 	defer tc.Close()
 	b.ReportAllocs()
 	for b.Loop() {
@@ -255,4 +257,55 @@ func TestStringPointerGetterUpdate(t *testing.T) {
 	got, err = fn(t.Context(), nil)
 	require.NoError(t, err)
 	require.Equal(t, "second", got)
+}
+
+func Test_StringFactory(t *testing.T) {
+	t.Run("factory creation", func(t *testing.T) {
+		factory := NewStringFactory[any]()
+		assert.Equal(t, "String", factory.Name())
+	})
+
+	t.Run("default arguments", func(t *testing.T) {
+		factory := NewStringFactory[any]()
+		args := factory.CreateDefaultArguments()
+
+		assert.IsType(t, &stringArguments[any]{}, args)
+		assertArgumentFieldNames(t, args, []string{"Target"})
+	})
+
+	t.Run("function creation", func(t *testing.T) {
+		factory := NewStringFactory[any]()
+		args := factory.CreateDefaultArguments()
+		stringArgs, ok := args.(*stringArguments[any])
+		require.True(t, ok)
+		stringArgs.Target = &ottl.StandardStringLikeGetter[any]{
+			Getter: func(context.Context, any) (any, error) {
+				return "hello", nil
+			},
+		}
+
+		fn, err := factory.CreateFunction(ottl.FunctionContext{}, args)
+		require.NoError(t, err)
+		assert.NotNil(t, fn)
+	})
+
+	t.Run("invalid arguments type", func(t *testing.T) {
+		_, err := createStringFunction[any](ottl.FunctionContext{}, "invalid args")
+		assert.ErrorContains(t, err, "StringFactory args must be of type *stringArguments[K]")
+	})
+}
+
+func BenchmarkString(b *testing.B) {
+	exprFunc := stringFunc[any](&ottl.StandardStringLikeGetter[any]{
+		Getter: func(context.Context, any) (any, error) {
+			return int64(333), nil
+		},
+	})
+	ctx := b.Context()
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := exprFunc(ctx, nil); err != nil {
+			b.Fatal(err)
+		}
+	}
 }

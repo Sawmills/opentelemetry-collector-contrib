@@ -9,6 +9,7 @@ import (
 
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/config/configoptional"
+	"go.opentelemetry.io/collector/config/configretry"
 	"go.opentelemetry.io/collector/consumer"
 	"go.opentelemetry.io/collector/exporter"
 	"go.opentelemetry.io/collector/exporter/exporterhelper"
@@ -47,7 +48,7 @@ func NewFactory() exporter.Factory {
 }
 
 func createDefaultConfig() component.Config {
-	queueCfg := configoptional.Default(exporterhelper.NewDefaultQueueConfig())
+	queueCfg := configoptional.Some(exporterhelper.NewDefaultQueueConfig())
 	timeoutCfg := exporterhelper.NewDefaultTimeoutConfig()
 
 	return &Config{
@@ -63,6 +64,7 @@ func createDefaultConfig() component.Config {
 		},
 		MarshalerName:    "otlp_json",
 		MaxFileSizeBytes: defaultMaxFileSizeBytes,
+		BackOffConfig:    configretry.NewDefaultBackOffConfig(),
 	}
 }
 
@@ -84,6 +86,7 @@ func createLogsExporter(ctx context.Context,
 		exporterhelper.WithStart(s3Exporter.start),
 		exporterhelper.WithShutdown(s3Exporter.shutdown),
 		exporterhelper.WithQueue(cfg.QueueSettings),
+		exporterhelper.WithRetry(cfg.BackOffConfig),
 		exporterhelper.WithTimeout(s3Exporter.helperTimeout()),
 	)
 	if err != nil {
@@ -123,6 +126,7 @@ func createMetricsExporter(ctx context.Context,
 		exporterhelper.WithStart(s3Exporter.start),
 		exporterhelper.WithShutdown(s3Exporter.shutdown),
 		exporterhelper.WithQueue(cfg.QueueSettings),
+		exporterhelper.WithRetry(cfg.BackOffConfig),
 		exporterhelper.WithTimeout(s3Exporter.helperTimeout()),
 	)
 	if err != nil {
@@ -163,6 +167,7 @@ func createTracesExporter(ctx context.Context,
 		exporterhelper.WithStart(s3Exporter.start),
 		exporterhelper.WithShutdown(s3Exporter.shutdown),
 		exporterhelper.WithQueue(cfg.QueueSettings),
+		exporterhelper.WithRetry(cfg.BackOffConfig),
 		exporterhelper.WithTimeout(s3Exporter.helperTimeout()),
 	)
 	if err != nil {

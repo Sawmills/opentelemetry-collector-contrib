@@ -61,7 +61,7 @@ func testRejectedErrorAttribution(t *testing.T, variant, wantKind, wantSource, w
 	var requests atomic.Int64
 	var mu sync.Mutex
 	var submitted string
-	server := newESTestServerBulkHandlerFunc(t, func(w http.ResponseWriter, r *http.Request) {
+	server := newESTestServerBulkHandlerFunc(t, "", func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		var body io.Reader = r.Body
 		if r.Header.Get("Content-Encoding") == "gzip" {

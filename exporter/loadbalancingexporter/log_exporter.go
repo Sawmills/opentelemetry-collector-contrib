@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -21,11 +22,18 @@ import (
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/plog"
 	"go.opentelemetry.io/otel/metric"
+	conventions "go.opentelemetry.io/otel/semconv/v1.43.0"
 	"go.uber.org/multierr"
 	"go.uber.org/zap"
 
 	"github.com/open-telemetry/opentelemetry-collector-contrib/exporter/loadbalancingexporter/internal/metadata"
+	"github.com/open-telemetry/opentelemetry-collector-contrib/internal/exp/metrics/identity"
 	"github.com/open-telemetry/opentelemetry-collector-contrib/pkg/batchpersignal"
+)
+
+const (
+	pseudoAttrLogSeverity = "log.severity"
+	pseudoAttrLogBody     = "log.body"
 )
 
 var _ exporter.Logs = (*logExporterImp)(nil)
@@ -46,6 +54,8 @@ type logExporterImp struct {
 	fallbackSettings       exporter.Settings
 	fallback               exporter.Logs
 	fallbackOTLPAck        bool
+	routingKey             routingKey
+	routingAttrs           []string
 
 	logger                       *zap.Logger
 	started                      atomic.Bool
@@ -116,6 +126,23 @@ func newLogsExporter(params exporter.Settings, cfg component.Config) (*logExport
 		centralQueueBackendLimiter:   newCentralQueueBackendLimiter(),
 		centralQueueNumConsumers:     cfg.(*Config).CentralQueue.NumConsumers,
 		centralQueueActiveLBReplicas: cfg.(*Config).CentralQueue.ActiveLoadBalancerReplicas,
+	}
+	switch cfg.(*Config).RoutingKey {
+	case traceIDRoutingStr, "":
+		// Logs keep trace ID routing by default; other keys are opt-in.
+		logExporter.routingKey = traceIDRouting
+	case svcRoutingStr:
+		logExporter.routingKey = svcRouting
+	case resourceRoutingStr:
+		logExporter.routingKey = resourceRouting
+	case attrRoutingStr:
+		logExporter.routingKey = attrRouting
+		logExporter.routingAttrs = cfg.(*Config).RoutingAttributes
+	default:
+		return nil, fmt.Errorf("unsupported routing_key: %q", cfg.(*Config).RoutingKey)
+	}
+	if logExporter.routingKey != traceIDRouting && cfg.(*Config).CentralQueue.Enabled {
+		return nil, fmt.Errorf("routing_key %q is not supported for logs with central_queue enabled", cfg.(*Config).RoutingKey)
 	}
 	if logExporter.maxRetryAge == 0 {
 		logExporter.maxRetryAge = defaultCentralQueueMaxRetryAge
@@ -328,6 +355,9 @@ func (e *logExporterImp) ConsumeLogs(ctx context.Context, ld plog.Logs) error {
 		return e.consumeLogsCentralQueue(ctx, ld)
 	}
 	if e.batcher == nil {
+		if e.routingKey != traceIDRouting {
+			return e.consumeLogDirect(ctx, ld, 0)
+		}
 		if e.ignoreTraceID && e.centralQueueByteBatching {
 			return e.consumeLog(ctx, ld)
 		}
@@ -658,6 +688,25 @@ func (e *logExporterImp) groupLogsByEndpoint(ld plog.Logs) (map[string]*endpoint
 	emptyTraceFallbackKeys := make(map[[2]int]pcommon.TraceID)
 	var errs error
 
+	if e.routingKey != traceIDRouting {
+		for routingID, lds := range e.splitLogsByRoutingKey(ld) {
+			le, endpoint, err := e.loadBalancer.exporterAndEndpoint([]byte(routingID))
+			if err != nil {
+				errs = multierr.Append(errs, err)
+				continue
+			}
+			ep := endpointWithPort(endpoint)
+			batch, ok := batches[ep]
+			if !ok {
+				batch = &endpointBatch{logs: plog.NewLogs(), exp: le}
+				batches[ep] = batch
+			}
+			batch.exp = le
+			mergeLogs(batch.logs, lds)
+		}
+		return batches, errs
+	}
+
 	for i := 0; i < ld.ResourceLogs().Len(); i++ {
 		rl := ld.ResourceLogs().At(i)
 		for j := 0; j < rl.ScopeLogs().Len(); j++ {
@@ -711,6 +760,9 @@ func (e *logExporterImp) consumeLog(ctx context.Context, ld plog.Logs) error {
 }
 
 func (e *logExporterImp) consumeLogDirect(ctx context.Context, ld plog.Logs, rerouteAttempt int) error {
+	if e.routingKey != traceIDRouting {
+		return e.consumeLogsByRoutingKey(ctx, ld, rerouteAttempt)
+	}
 	balancingKey := e.routingKeyForLogs(ld)
 
 	le, _, err := e.loadBalancer.exporterAndEndpoint(balancingKey[:])
@@ -932,6 +984,292 @@ func (e *logExporterImp) nextRandomTraceID() pcommon.TraceID {
 		return random()
 	}
 	return e.randomTraceID()
+}
+
+// splitLogsByRoutingKey groups logs by the configured non-trace routing key.
+func (e *logExporterImp) splitLogsByRoutingKey(ld plog.Logs) map[string]plog.Logs {
+	switch e.routingKey {
+	case svcRouting:
+		return splitLogsByServiceName(ld)
+	case resourceRouting:
+		return splitLogsByResourceID(ld)
+	case attrRouting:
+		return splitLogsByAttributes(ld, e.routingAttrs)
+	default:
+		return splitLogsByTraceID(ld)
+	}
+}
+
+// consumeLogsByRoutingKey sends logs to the backend chosen by the configured
+// routing key, merging groups that map to the same backend.
+func (e *logExporterImp) consumeLogsByRoutingKey(ctx context.Context, ld plog.Logs, rerouteAttempt int) error {
+	byExporter := map[*wrappedExporter]plog.Logs{}
+	for routingID, lds := range e.splitLogsByRoutingKey(ld) {
+		le, _, err := e.loadBalancer.exporterAndEndpoint([]byte(routingID))
+		if err != nil {
+			return err
+		}
+		if existing, ok := byExporter[le]; ok {
+			mergeLogs(existing, lds)
+		} else {
+			byExporter[le] = lds
+		}
+	}
+
+	var errs error
+	for le, lds := range byExporter {
+		var retryLogs plog.Logs
+		if directRerouteAttemptAllowed(e.loadBalancer, rerouteAttempt) {
+			retryLogs = plog.NewLogs()
+			lds.CopyTo(retryLogs)
+		}
+		errs = multierr.Append(errs, e.consumeLogDirectAttempt(ctx, le, lds, retryLogs, rerouteAttempt))
+	}
+	return errs
+}
+
+func splitLogsByServiceName(ld plog.Logs) map[string]plog.Logs {
+	results := make(map[string]plog.Logs, ld.ResourceLogs().Len())
+
+	for i := 0; i < ld.ResourceLogs().Len(); i++ {
+		rm := ld.ResourceLogs().At(i)
+
+		// A resource without a service name is routed by the hash of its resource
+		// attributes (as with routing_key "resource") instead of one shared key.
+		// This keeps each resource on one backend and spreads them over all backends.
+		var key string
+		if svc, ok := rm.Resource().Attributes().Get(string(conventions.ServiceNameKey)); ok && svc.Str() != "" {
+			key = svc.Str()
+		} else {
+			key = identity.OfResource(rm.Resource()).String()
+		}
+
+		existing, ok := results[key]
+		if ok {
+			rm.CopyTo(existing.ResourceLogs().AppendEmpty())
+		} else {
+			newLD := plog.NewLogs()
+			rm.CopyTo(newLD.ResourceLogs().AppendEmpty())
+			results[key] = newLD
+		}
+	}
+
+	return results
+}
+
+func splitLogsByResourceID(ld plog.Logs) map[string]plog.Logs {
+	results := make(map[string]plog.Logs, ld.ResourceLogs().Len())
+
+	for i := 0; i < ld.ResourceLogs().Len(); i++ {
+		rm := ld.ResourceLogs().At(i)
+
+		key := identity.OfResource(rm.Resource()).String()
+		existing, ok := results[key]
+		if ok {
+			rm.CopyTo(existing.ResourceLogs().AppendEmpty())
+		} else {
+			newLD := plog.NewLogs()
+			rm.CopyTo(newLD.ResourceLogs().AppendEmpty())
+			results[key] = newLD
+		}
+	}
+
+	return results
+}
+
+// splitLogsByTraceID splits logs per-record by trace ID, so records with
+// different trace IDs within the same ResourceLogs are routed to different
+// backends. Records without a trace ID get a random key to avoid hot-spotting
+// a single backend.
+func splitLogsByTraceID(ld plog.Logs) map[string]plog.Logs {
+	results := make(map[string]plog.Logs)
+
+	for i := 0; i < ld.ResourceLogs().Len(); i++ {
+		rl := ld.ResourceLogs().At(i)
+
+		for j := 0; j < rl.ScopeLogs().Len(); j++ {
+			sl := rl.ScopeLogs().At(j)
+
+			// Group log records by trace ID within this scope.
+			type scopeBatch struct {
+				rl plog.ResourceLogs
+			}
+			batches := make(map[string]*scopeBatch)
+
+			for k := 0; k < sl.LogRecords().Len(); k++ {
+				lr := sl.LogRecords().At(k)
+				traceID := lr.TraceID()
+				var key string
+				if traceID.IsEmpty() {
+					key = randomTraceID().String()
+				} else {
+					key = traceID.String()
+				}
+
+				sb, ok := batches[key]
+				if !ok {
+					// First record with this trace ID in this scope —
+					// create a new ResourceLogs with resource + scope copied.
+					var logs plog.Logs
+					existing, found := results[key]
+					if found {
+						logs = existing
+					} else {
+						logs = plog.NewLogs()
+						results[key] = logs
+					}
+					newRL := logs.ResourceLogs().AppendEmpty()
+					rl.Resource().CopyTo(newRL.Resource())
+					newRL.SetSchemaUrl(rl.SchemaUrl())
+					newSL := newRL.ScopeLogs().AppendEmpty()
+					sl.Scope().CopyTo(newSL.Scope())
+					newSL.SetSchemaUrl(sl.SchemaUrl())
+					sb = &scopeBatch{rl: newRL}
+					batches[key] = sb
+				}
+
+				tgt := sb.rl.ScopeLogs().At(sb.rl.ScopeLogs().Len() - 1).LogRecords().AppendEmpty()
+				lr.CopyTo(tgt)
+			}
+		}
+	}
+
+	return results
+}
+
+// splitLogsByAttributes splits logs per-record, building a routing key from
+// resource → scope → log record attributes (including pseudo attributes
+// log.severity and log.body). This mirrors the metrics exporter pattern where
+// routing goes down to the deepest supported element when attributes are not
+// fully resolved at higher levels.
+func splitLogsByAttributes(ld plog.Logs, attrs []string) map[string]plog.Logs {
+	results := make(map[string]plog.Logs)
+	var rKey strings.Builder
+
+	for i := 0; i < ld.ResourceLogs().Len(); i++ {
+		rl := ld.ResourceLogs().At(i)
+		resourceAttrs := rl.Resource().Attributes()
+
+		var baseResourceKeyBuilder strings.Builder
+		pendingResourceAttrs := make([]string, 0, len(attrs))
+		for _, a := range attrs {
+			if val, ok := resourceAttrs.Get(a); ok {
+				baseResourceKeyBuilder.WriteString(buildAttributeRoutingKeyValue(a, val))
+				continue
+			}
+			pendingResourceAttrs = append(pendingResourceAttrs, a)
+		}
+		baseResourceKey := baseResourceKeyBuilder.String()
+
+		if len(pendingResourceAttrs) == 0 || rl.ScopeLogs().Len() == 0 {
+			existing, ok := results[baseResourceKey]
+			if ok {
+				rl.CopyTo(existing.ResourceLogs().AppendEmpty())
+			} else {
+				newLD := plog.NewLogs()
+				rl.CopyTo(newLD.ResourceLogs().AppendEmpty())
+				results[baseResourceKey] = newLD
+			}
+			continue
+		}
+
+		for j := 0; j < rl.ScopeLogs().Len(); j++ {
+			sl := rl.ScopeLogs().At(j)
+			scopeAttrs := sl.Scope().Attributes()
+
+			var baseScopeKeyBuilder strings.Builder
+			baseScopeKeyBuilder.WriteString(baseResourceKey)
+			pendingScopeAttrs := make([]string, 0, len(pendingResourceAttrs))
+			for _, a := range pendingResourceAttrs {
+				if val, ok := scopeAttrs.Get(a); ok {
+					baseScopeKeyBuilder.WriteString(buildAttributeRoutingKeyValue(a, val))
+					continue
+				}
+				pendingScopeAttrs = append(pendingScopeAttrs, a)
+			}
+			baseScopeKey := baseScopeKeyBuilder.String()
+
+			if len(pendingScopeAttrs) == 0 {
+				appendLogScope(results, baseScopeKey, rl, sl)
+				continue
+			}
+
+			type recordBatch struct {
+				rl plog.ResourceLogs
+			}
+			batches := make(map[string]*recordBatch)
+
+			for k := 0; k < sl.LogRecords().Len(); k++ {
+				lr := sl.LogRecords().At(k)
+				rKey.Reset()
+				rKey.WriteString(baseScopeKey)
+
+				for _, a := range pendingScopeAttrs {
+					if a == pseudoAttrLogSeverity {
+						rKey.WriteString(buildAttributeRoutingKeyStrValue(a, lr.SeverityText()))
+						continue
+					}
+					if a == pseudoAttrLogBody {
+						rKey.WriteString(buildAttributeRoutingKeyStrValue(a, lr.Body().AsString()))
+						continue
+					}
+					if val, ok := lr.Attributes().Get(a); ok {
+						rKey.WriteString(buildAttributeRoutingKeyValue(a, val))
+					} else {
+						rKey.WriteString(buildAttributeRoutingKey(a))
+					}
+				}
+
+				key := rKey.String()
+				rb, ok := batches[key]
+				if !ok {
+					var logs plog.Logs
+					existing, found := results[key]
+					if found {
+						logs = existing
+					} else {
+						logs = plog.NewLogs()
+						results[key] = logs
+					}
+					newRL := logs.ResourceLogs().AppendEmpty()
+					rl.Resource().CopyTo(newRL.Resource())
+					newRL.SetSchemaUrl(rl.SchemaUrl())
+					newSL := newRL.ScopeLogs().AppendEmpty()
+					sl.Scope().CopyTo(newSL.Scope())
+					newSL.SetSchemaUrl(sl.SchemaUrl())
+					rb = &recordBatch{rl: newRL}
+					batches[key] = rb
+				}
+
+				tgt := rb.rl.ScopeLogs().At(rb.rl.ScopeLogs().Len() - 1).LogRecords().AppendEmpty()
+				lr.CopyTo(tgt)
+			}
+		}
+	}
+
+	return results
+}
+
+func randomTraceID() pcommon.TraceID {
+	v1 := uint8(rand.IntN(256))
+	v2 := uint8(rand.IntN(256))
+	v3 := uint8(rand.IntN(256))
+	v4 := uint8(rand.IntN(256))
+	return [16]byte{v1, v2, v3, v4}
+}
+
+// appendLogScope adds a full scope to the results map under the given key,
+// preserving resource and scope structure.
+func appendLogScope(results map[string]plog.Logs, key string, rl plog.ResourceLogs, sl plog.ScopeLogs) {
+	existing, ok := results[key]
+	if !ok {
+		existing = plog.NewLogs()
+		results[key] = existing
+	}
+	newRL := existing.ResourceLogs().AppendEmpty()
+	rl.Resource().CopyTo(newRL.Resource())
+	newRL.SetSchemaUrl(rl.SchemaUrl())
+	sl.CopyTo(newRL.ScopeLogs().AppendEmpty())
 }
 
 func traceIDFromLogs(ld plog.Logs) pcommon.TraceID {

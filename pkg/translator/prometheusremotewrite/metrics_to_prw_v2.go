@@ -61,7 +61,7 @@ func newPrometheusConverterV2(settings Settings) *prometheusConverterV2 {
 		symbolTable: writev2.NewSymbolTable(),
 		metricNamer: settings.metricNamer(),
 		labelNamer:  settings.labelNamer(),
-		unitNamer:   otlptranslator.UnitNamer{},
+		unitNamer:   settings.unitNamer(),
 	}
 }
 
@@ -133,7 +133,8 @@ func (c *prometheusConverterV2) fromMetrics(md pmetric.Metrics, settings Setting
 						break
 					}
 					errs = multierr.Append(errs, c.addExponentialHistogramDataPoints(
-						dataPoints, resource, scope, settings, promName, m))
+						dataPoints, resource, scope, settings, promName, m,
+					))
 				case pmetric.MetricTypeSummary:
 					dataPoints := metric.Summary().DataPoints()
 					if dataPoints.Len() == 0 {
@@ -165,9 +166,10 @@ func (c *prometheusConverterV2) timeSeries() []writev2.TimeSeries {
 	return allTS
 }
 
-func (c *prometheusConverterV2) addSample(sample *writev2.Sample, lbls []prompb.Label, metadata metadata) {
+func (c *prometheusConverterV2) addSample(sample *writev2.Sample, lbls []prompb.Label, metadata metadata) *writev2.TimeSeries {
 	ts := c.getOrCreateTimeSeries(lbls, metadata)
 	ts.Samples = append(ts.Samples, *sample)
+	return ts
 }
 
 // isSameMetricV2 checks if two time series are the same metric

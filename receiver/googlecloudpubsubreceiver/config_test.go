@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/component"
+	"go.opentelemetry.io/collector/confmap"
 	"go.opentelemetry.io/collector/confmap/confmaptest"
-	"go.opentelemetry.io/collector/confmap/xconfmap"
 	"go.opentelemetry.io/collector/exporter/exporterhelper"
 
 	"github.com/open-telemetry/opentelemetry-collector-contrib/receiver/googlecloudpubsubreceiver/internal/metadata"
@@ -49,6 +49,16 @@ func TestLoadConfig(t *testing.T) {
 				AckBatchWait:       defaultAckBatchWait,
 			},
 		},
+		{
+			id: component.NewIDWithName(metadata.Type, "sovereign"),
+			expected: &Config{
+				ProjectID:          "my-sovereign-project",
+				Subscription:       "projects/my-sovereign-project/subscriptions/otlp-subscription",
+				UniverseDomain:     "apis.example.com",
+				AckDeadlineSeconds: defaultAckDeadlineSeconds,
+				AckBatchWait:       defaultAckBatchWait,
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -60,7 +70,7 @@ func TestLoadConfig(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, sub.Unmarshal(cfg))
 
-			assert.NoError(t, xconfmap.Validate(cfg))
+			assert.NoError(t, confmap.Validate(cfg))
 			assert.Equal(t, tt.expected, cfg)
 		})
 	}
@@ -114,6 +124,40 @@ func TestAckConfig(t *testing.T) {
 	batchBelowDeadline := *valid
 	batchBelowDeadline.AckBatchWait = 30 * time.Second
 	assert.NoError(t, batchBelowDeadline.validate())
+}
+
+func TestFlowControlOverridesAckConfig(t *testing.T) {
+	c := NewFactory().CreateDefaultConfig().(*Config)
+	c.Subscription = "projects/my-project/subscriptions/my-subscription"
+
+	// unset flow_control falls back to the Sawmills ack settings
+	fc := c.getInternalFlowControlConfig()
+	assert.Equal(t, time.Duration(defaultAckDeadlineSeconds)*time.Second, fc.StreamAckDeadline)
+	assert.Equal(t, defaultAckBatchWait, fc.TriggerAckBatchDuration)
+
+	// explicit flow_control values take precedence and the limits are passed through
+	c.FlowControlConfig = FlowControlConfig{
+		TriggerAckBatchDuration: time.Second,
+		StreamAckDeadline:       30 * time.Second,
+		MaxOutstandingMessages:  100,
+		MaxOutstandingBytes:     2000,
+	}
+	require.NoError(t, c.validate())
+	fc = c.getInternalFlowControlConfig()
+	assert.Equal(t, 30*time.Second, fc.StreamAckDeadline)
+	assert.Equal(t, time.Second, fc.TriggerAckBatchDuration)
+	assert.Equal(t, int64(100), fc.MaxOutstandingMessages)
+	assert.Equal(t, int64(2000), fc.MaxOutstandingBytes)
+
+	bad := *c
+	bad.FlowControlConfig.StreamAckDeadline = 5 * time.Second
+	assert.Error(t, bad.validate())
+	bad = *c
+	bad.FlowControlConfig.TriggerAckBatchDuration = -time.Second
+	assert.Error(t, bad.validate())
+	bad = *c
+	bad.FlowControlConfig.TriggerAckBatchDuration = 30 * time.Second
+	assert.Error(t, bad.validate())
 }
 
 func TestConfigValidation(t *testing.T) {

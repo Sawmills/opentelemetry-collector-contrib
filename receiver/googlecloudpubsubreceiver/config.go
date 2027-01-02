@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"go.opentelemetry.io/collector/exporter/exporterhelper"
+
+	"github.com/open-telemetry/opentelemetry-collector-contrib/receiver/googlecloudpubsubreceiver/internal"
 )
 
 var subscriptionMatcher = regexp.MustCompile(`projects/[a-z][a-z0-9\-]*(:[a-z0-9\-]+)?/subscriptions/`)
@@ -41,6 +43,10 @@ type Config struct {
 	Endpoint string `mapstructure:"endpoint"`
 	// Only has effect if Endpoint is not ""
 	Insecure bool `mapstructure:"insecure"`
+	// UniverseDomain is the universe domain for the Pubsub service.
+	// Defaults to "googleapis.com". Set to support Sovereign Cloud regions.
+	// See https://pkg.go.dev/google.golang.org/api/option#WithUniverseDomain
+	UniverseDomain string `mapstructure:"universe_domain"`
 	// Timeout for all API calls. If not set, defaults to 12 seconds.
 	TimeoutSettings exporterhelper.TimeoutConfig `mapstructure:",squash"` // squash ensures fields are correctly decoded in embedded struct.
 
@@ -67,23 +73,60 @@ type Config struct {
 	// AckBatchWait is how long the acknowledge loop batches acks before flushing them to Pub/Sub.
 	// Keep it well below AckDeadlineSeconds. Defaults to 5s.
 	AckBatchWait time.Duration `mapstructure:"ack_batch_wait"`
+
+	// FlowControlConfig tunes the Pub/Sub stream flow control. When set, stream_ack_deadline and
+	// trigger_ack_batch_duration take precedence over ack_deadline_seconds and ack_batch_wait.
+	FlowControlConfig FlowControlConfig `mapstructure:"flow_control"`
 }
 
-// resolvedAckDeadlineSeconds returns the configured ack deadline, falling back to the default when
-// unset (zero), so a zero-valued Config (e.g. constructed directly) still behaves sensibly.
+// FlowControlConfig defines the flow control configuration for the receiver. This is used to
+// tune the internal flow control implementation, along with the Pub/Sub flow control settings
+// documented at https://cloud.google.com/pubsub/docs/flow-control and
+// https://cloud.google.com/pubsub/docs/reference/rpc/google.pubsub.v1#streamingpullrequest
+type FlowControlConfig struct {
+	// The maximum duration the acknowledgement loop waits before sending the acknowledgements.
+	// Zero means use ack_batch_wait.
+	TriggerAckBatchDuration time.Duration `mapstructure:"trigger_ack_batch_duration"`
+
+	// The ack deadline to use for the Pub/Sub stream. Zero means use ack_deadline_seconds.
+	StreamAckDeadline time.Duration `mapstructure:"stream_ack_deadline"`
+	// Pub/Sub flow control settings for the maximum number of outstanding messages.
+	MaxOutstandingMessages int64 `mapstructure:"max_outstanding_messages"`
+	// Pub/Sub flow control settings for the maximum number of outstanding bytes.
+	MaxOutstandingBytes int64 `mapstructure:"max_outstanding_bytes"`
+}
+
+// resolvedAckDeadlineSeconds returns the effective ack deadline: flow_control.stream_ack_deadline if
+// set, else ack_deadline_seconds, else the default. A zero-valued Config still behaves sensibly.
 func (config *Config) resolvedAckDeadlineSeconds() int32 {
+	if config.FlowControlConfig.StreamAckDeadline > 0 {
+		return int32(config.FlowControlConfig.StreamAckDeadline / time.Second)
+	}
 	if config.AckDeadlineSeconds == 0 {
 		return defaultAckDeadlineSeconds
 	}
 	return config.AckDeadlineSeconds
 }
 
-// resolvedAckBatchWait returns the configured ack batch wait, falling back to the default when unset.
+// resolvedAckBatchWait returns the effective ack batch wait: flow_control.trigger_ack_batch_duration
+// if set, else ack_batch_wait, else the default.
 func (config *Config) resolvedAckBatchWait() time.Duration {
+	if config.FlowControlConfig.TriggerAckBatchDuration > 0 {
+		return config.FlowControlConfig.TriggerAckBatchDuration
+	}
 	if config.AckBatchWait <= 0 {
 		return defaultAckBatchWait
 	}
 	return config.AckBatchWait
+}
+
+func (config *Config) getInternalFlowControlConfig() *internal.FlowControlConfig {
+	return &internal.FlowControlConfig{
+		TriggerAckBatchDuration: config.resolvedAckBatchWait(),
+		StreamAckDeadline:       time.Duration(config.resolvedAckDeadlineSeconds()) * time.Second,
+		MaxOutstandingMessages:  config.FlowControlConfig.MaxOutstandingMessages,
+		MaxOutstandingBytes:     config.FlowControlConfig.MaxOutstandingBytes,
+	}
 }
 
 func (config *Config) validate() error {
@@ -98,6 +141,12 @@ func (config *Config) validate() error {
 	}
 	if config.AckDeadlineSeconds != 0 && (config.AckDeadlineSeconds < minAckDeadlineSeconds || config.AckDeadlineSeconds > maxAckDeadlineSeconds) {
 		return fmt.Errorf("ack_deadline_seconds %d is out of range, must be between %d and %d", config.AckDeadlineSeconds, minAckDeadlineSeconds, maxAckDeadlineSeconds)
+	}
+	if sad := config.FlowControlConfig.StreamAckDeadline; sad != 0 && (sad < time.Duration(minAckDeadlineSeconds)*time.Second || sad > time.Duration(maxAckDeadlineSeconds)*time.Second) {
+		return fmt.Errorf("flow_control.stream_ack_deadline %s is out of range, must be between %ds and %ds", sad, minAckDeadlineSeconds, maxAckDeadlineSeconds)
+	}
+	if config.FlowControlConfig.TriggerAckBatchDuration < 0 {
+		return fmt.Errorf("flow_control.trigger_ack_batch_duration %s must not be negative", config.FlowControlConfig.TriggerAckBatchDuration)
 	}
 	if config.AckBatchWait < 0 {
 		return fmt.Errorf("ack_batch_wait %s must not be negative", config.AckBatchWait)

@@ -10,7 +10,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -20,11 +22,12 @@ import (
 	"go.opentelemetry.io/collector/client"
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/config/configcompression"
+	"go.opentelemetry.io/collector/consumer/consumererror"
 	"go.opentelemetry.io/collector/exporter"
 	"go.opentelemetry.io/collector/exporter/exporterhelper"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
-	conventions "go.opentelemetry.io/otel/semconv/v1.38.0"
+	conventions "go.opentelemetry.io/otel/semconv/v1.43.0"
 	"go.uber.org/zap"
 
 	"github.com/open-telemetry/opentelemetry-collector-contrib/exporter/elasticsearchexporter/internal/metadata"
@@ -95,19 +98,21 @@ func bulkIndexerConfig(client elastictransport.Interface, config *Config, requir
 		}
 	}
 	var compressionLevel int
-	if config.Compression == configcompression.TypeGzip {
-		compressionLevel = int(config.CompressionParams.Level)
+	if config.ClientConfig.Compression == configcompression.TypeGzip {
+		compressionLevel = int(config.ClientConfig.CompressionParams.Level)
 	}
 	return docappender.BulkIndexerConfig{
 		Client:                  bulkIndexerClient(client, config),
 		MaxDocumentRetries:      maxDocRetries,
 		Pipeline:                config.Pipeline,
-		RetryOnDocumentStatus:   config.Retry.RetryOnStatus,
+		RetryOnDocumentStatus:   config.Retry.RetryOnDocumentStatus,
 		RequireDataStream:       requireDataStream,
 		CompressionLevel:        compressionLevel,
-		PopulateFailedDocsInput: config.LogFailedDocsInput || config.RepairMappingFailures,
+		PopulateFailedDocsInput: config.TelemetrySettings.LogFailedDocsInput || config.RepairMappingFailures,
+		PopulateIndexStats:      config.TelemetrySettings.IncludeDestinationIndex,
 		IncludeSourceOnError:    bulkIndexerIncludeSourceOnError(config),
 		QueryParams:             getQueryParamsFromEndpoint(config, logger),
+		FilterPath:              config.BulkResponseFilterPath,
 	}
 }
 
@@ -156,7 +161,7 @@ func bulkIndexerIncludeSourceOnError(config *Config) docappender.Value {
 		// IncludeSourceOnError is explicitly set. OpenSearch rejects the matching
 		// request parameter, so the transport wrapper strips it before the request
 		// leaves the exporter.
-		if config.PreserveErrorReason {
+		if config.TelemetrySettings.PreserveErrorReason {
 			return docappender.False
 		}
 		return docappender.Unset
@@ -168,7 +173,7 @@ func bulkIndexerIncludeSourceOnError(config *Config) docappender.Value {
 }
 
 func shouldPreserveErrorReasonWithoutSourceParam(config *Config) bool {
-	return config.IncludeSourceOnError == nil && config.PreserveErrorReason
+	return config.IncludeSourceOnError == nil && config.TelemetrySettings.PreserveErrorReason
 }
 
 func newSyncBulkIndexer(
@@ -190,7 +195,6 @@ func newSyncBulkIndexer(
 	return &syncBulkIndexer{
 		config:                 bulkIndexerConfig(client, config, false, logger),
 		maxFlushBytes:          maxFlushBytes,
-		flushTimeout:           config.Timeout,
 		retryConfig:            config.Retry,
 		metadataKeys:           config.MetadataKeys,
 		telemetryBuilder:       tb,
@@ -198,6 +202,7 @@ func newSyncBulkIndexer(
 		failedDocsInputSampler: newFailedDocsInputSampler(config),
 		getErrorHintFunc:       getErrorHintFunc,
 		requireDataStream:      requireDataStream,
+		suppressConflictErrors: config.SuppressConflictErrors,
 		exporterID:             exporterID,
 		repairMappingFailures:  config.RepairMappingFailures,
 	}
@@ -206,7 +211,6 @@ func newSyncBulkIndexer(
 type syncBulkIndexer struct {
 	config                 docappender.BulkIndexerConfig
 	maxFlushBytes          int64
-	flushTimeout           time.Duration
 	retryConfig            RetrySettings
 	metadataKeys           []string
 	telemetryBuilder       *metadata.TelemetryBuilder
@@ -214,6 +218,7 @@ type syncBulkIndexer struct {
 	failedDocsInputSampler *failedDocsInputSampler
 	getErrorHintFunc       func(index, errorType string) string
 	requireDataStream      bool
+	suppressConflictErrors bool
 	exporterID             string
 	diagnostics            *rejectionDiagnostics
 	repairMappingFailures  bool
@@ -308,7 +313,7 @@ func (s *syncBulkIndexerSession) Flush(ctx context.Context) error {
 		stat, err := flushBulkIndexer(
 			ctx,
 			s.bi,
-			s.s.flushTimeout,
+			s.s.retryConfig.RetryOnStatus,
 			s.s.metadataKeys,
 			s.s.telemetryBuilder,
 			logger,
@@ -316,6 +321,8 @@ func (s *syncBulkIndexerSession) Flush(ctx context.Context) error {
 			s.s.getErrorHintFunc,
 			s.s.exporterID,
 			&s.diagnostics,
+			s.s.suppressConflictErrors,
+			s.s.config.PopulateIndexStats,
 		)
 		if s.s.repairMappingFailures && itemsCount > 0 {
 			repairErr = errors.Join(repairErr, s.s.repairRejectedItems(ctx, stat, itemsCount, err))
@@ -359,7 +366,7 @@ func (s *syncBulkIndexerSession) Flush(ctx context.Context) error {
 func flushBulkIndexer(
 	ctx context.Context,
 	bi *docappender.BulkIndexer,
-	timeout time.Duration,
+	retryOnStatus []int,
 	tMetaKeys []string,
 	tb *metadata.TelemetryBuilder,
 	logger *zap.Logger,
@@ -367,15 +374,12 @@ func flushBulkIndexer(
 	getErrorHintFunc func(index, errorType string) string,
 	exporterID string,
 	diagnostics *rejectionBatch,
+	suppressConflictErrors bool,
+	includeDestinationIndex bool,
 ) (docappender.BulkIndexerResponseStat, error) {
 	itemsCount := bi.Items()
 	if itemsCount == 0 {
 		return docappender.BulkIndexerResponseStat{}, nil
-	}
-	if timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, timeout)
-		defer cancel()
 	}
 
 	// Create context with attempt counter to track http requests
@@ -464,50 +468,59 @@ func flushBulkIndexer(
 	}
 	tb.ElasticsearchDocsFailed.Add(ctx, failedDocs, metric.WithAttributeSet(attribute.NewSet(attribute.String("exporter", exporterID))))
 
+	addDocsProcessed := func(count int64, index string, attrs ...attribute.KeyValue) {
+		if count == 0 {
+			return
+		}
+		// Concat always copies, so the attributes of a series never share the
+		// backing array of defaultMetaAttrs, which is used by all of them.
+		kvs := slices.Concat(defaultMetaAttrs, attrs)
+		if includeDestinationIndex {
+			kvs = appendDestinationIndex(kvs, index)
+		}
+		tb.ElasticsearchDocsProcessed.Add(ctx, count, metric.WithAttributeSet(attribute.NewSet(kvs...)))
+	}
 	for _, resp := range stat.FailedDocs {
 		// Collect telemetry
-		outcome := statusToOutcome(resp.Status)
-		tb.ElasticsearchDocsProcessed.Add(
-			ctx,
-			int64(1),
-			metric.WithAttributeSet(attribute.NewSet(append(defaultMetaAttrs,
-				withOutcome(outcome),
-				conventions.HTTPResponseStatusCode(resp.Status),
-				attribute.String("error.type", resp.Error.Type),
-			)...)),
+		addDocsProcessed(1, resp.Index,
+			withOutcome(statusToOutcome(resp.Status)),
+			conventions.HTTPResponseStatusCode(resp.Status),
+			attribute.String("error.type", resp.Error.Type),
 		)
 
-		if resp.Error.Type == "version_conflict_engine_exception" &&
-			(strings.HasPrefix(resp.Index, ".profiling-stackframes-") ||
-				strings.HasPrefix(resp.Index, ".profiling-stacktraces-")) {
-			// For the Profiling indices .profiling-[stacktraces|stackframes]- the
-			// rejection of duplicates are expected from Elasticsearch. So we do not want
-			// to log these here.
-			continue
+		if resp.Error.Type == "version_conflict_engine_exception" {
+			if suppressConflictErrors ||
+				strings.HasPrefix(resp.Index, ".profiling-stackframes-") ||
+				strings.HasPrefix(resp.Index, ".profiling-stacktraces-") ||
+				strings.HasPrefix(resp.Index, ".ds-profiling-") {
+				// Rejection of duplicates are either expected (Profiling indices)
+				// or globally suppressed by the user. Do not log them.
+				continue
+			}
 		}
 
 		// Log failed docs.
-		fields := append([]zap.Field{}, baseFields...)
-		fields = append(fields,
+		// Build a fresh slice per document so fields do not accumulate across docs.
+		docFields := slices.Concat(baseFields, []zap.Field{
 			zap.String("index", resp.Index),
 			zap.String("error.type", resp.Error.Type),
 			zap.String("error.reason", resp.Error.Reason),
 			zap.Int("http.response.status_code", resp.Status),
-		)
+		})
 		errorField, expectedType := parseFailedDocErrorReason(resp.Error.Reason)
 		if errorField != "" {
-			fields = append(fields, zap.String("error.field", errorField))
+			docFields = append(docFields, zap.String("error.field", errorField))
 		}
 		if expectedType != "" {
-			fields = append(fields, zap.String("error.expected_type", expectedType))
+			docFields = append(docFields, zap.String("error.expected_type", expectedType))
 		}
 
 		if getErrorHintFunc != nil {
 			if hint := getErrorHintFunc(resp.Index, resp.Error.Type); hint != "" {
-				fields = append(fields, zap.String("hint", hint))
+				docFields = append(docFields, zap.String("hint", hint))
 			}
 		}
-		logger.Error("failed to index document", fields...)
+		logger.Error("failed to index document", docFields...)
 
 		if resp.Input != "" && failedDocsInputSampler != nil {
 			sampleKey := failedDocInputSampleKey{
@@ -518,7 +531,7 @@ func flushBulkIndexer(
 				status:       resp.Status,
 			}
 			if failedDocsInputSampler.allow(sampleKey) {
-				inputFields := append([]zap.Field{}, fields...)
+				inputFields := append([]zap.Field{}, docFields...)
 				inputFields = append(inputFields,
 					zap.String("document.hash", failedDocInputHash(resp.Input)),
 					zap.String("input", resp.Input),
@@ -527,58 +540,48 @@ func flushBulkIndexer(
 			}
 		}
 	}
-	if stat.Indexed > 0 {
-		tb.ElasticsearchDocsProcessed.Add(
-			ctx,
-			stat.Indexed,
-			metric.WithAttributeSet(attribute.NewSet(append(defaultMetaAttrs,
-				withOutcome("success"),
-				conventions.HTTPResponseStatusCode(http.StatusOK),
-			)...)),
+	addIndexedAndFailureStoreDocs := func(index string, indexed int64, failureStore docappender.FailureStoreDocsStat) {
+		addDocsProcessed(indexed, index,
+			withOutcome("success"),
+			conventions.HTTPResponseStatusCode(http.StatusOK),
 		)
-	}
-	if stat.FailureStoreDocs.Used > 0 {
-		tb.ElasticsearchDocsProcessed.Add(
-			ctx,
-			stat.FailureStoreDocs.Used,
-			metric.WithAttributeSet(attribute.NewSet(append(defaultMetaAttrs,
+		for _, fs := range []struct {
+			status docappender.FailureStoreStatus
+			count  int64
+		}{
+			{docappender.FailureStoreStatusUsed, failureStore.Used},
+			{docappender.FailureStoreStatusFailed, failureStore.Failed},
+			{docappender.FailureStoreStatusNotEnabled, failureStore.NotEnabled},
+		} {
+			addDocsProcessed(fs.count, index,
 				withOutcome("failure_store"),
-				attribute.String("failure_store",
-					string(docappender.FailureStoreStatusUsed),
-				),
-			)...)),
-		)
+				attribute.String("failure_store", string(fs.status)),
+			)
+		}
 	}
-	if stat.FailureStoreDocs.Failed > 0 {
-		tb.ElasticsearchDocsProcessed.Add(
-			ctx,
-			stat.FailureStoreDocs.Failed,
-			metric.WithAttributeSet(attribute.NewSet(append(defaultMetaAttrs,
-				withOutcome("failure_store"),
-				attribute.String("failure_store", string(
-					docappender.FailureStoreStatusFailed,
-				)),
-			)...)),
-		)
-	}
-	if stat.FailureStoreDocs.NotEnabled > 0 {
-		tb.ElasticsearchDocsProcessed.Add(
-			ctx,
-			stat.FailureStoreDocs.NotEnabled,
-			metric.WithAttributeSet(attribute.NewSet(append(defaultMetaAttrs,
-				withOutcome("failure_store"),
-				attribute.String("failure_store", string(
-					docappender.FailureStoreStatusNotEnabled,
-				)),
-			)...)),
-		)
+	// stat.IndexStats is only populated when includeDestinationIndex is set, and
+	// then replaces the aggregate counters, so the two must not be mixed.
+	if includeDestinationIndex {
+		for index, indexStat := range stat.IndexStats {
+			addIndexedAndFailureStoreDocs(index, indexStat.Indexed, indexStat.FailureStoreDocs)
+		}
+	} else {
+		addIndexedAndFailureStoreDocs("", stat.Indexed, stat.FailureStoreDocs)
 	}
 	if stat.RetriedDocs > 0 {
 		tb.ElasticsearchDocsRetried.Add(ctx, stat.RetriedDocs,
 			metric.WithAttributeSet(defaultAttrsSet),
 		)
 	}
+	var bulkFailedErr docappender.ErrorFlushFailed
+	if errors.As(err, &bulkFailedErr) && !retryableStatusCode(bulkFailedErr.StatusCode(), retryOnStatus) {
+		return stat, consumererror.NewPermanent(err)
+	}
 	return stat, err
+}
+
+func retryableStatusCode(statusCode int, retryOnStatus []int) bool {
+	return slices.Contains(retryOnStatus, statusCode)
 }
 
 func getAttributesFromMetadataKeys(ctx context.Context, keys []string) []attribute.KeyValue {
@@ -589,7 +592,9 @@ func getAttributesFromMetadataKeys(ctx context.Context, keys []string) []attribu
 			attrs = append(attrs, attribute.StringSlice(k, values))
 		}
 	}
-	return attrs
+	// Clip so that appending to the result never writes into the spare capacity
+	// left by absent keys, which is shared by all the series built from it.
+	return slices.Clip(attrs)
 }
 
 func getErrorHint(mode MappingMode, index, errorType string) string {
@@ -780,6 +785,27 @@ func (errBulkIndexerSession) End() {}
 
 func (s errBulkIndexerSession) Flush(context.Context) error {
 	return fmt.Errorf("creating bulk indexer session failed, cannot flush: %w", s.err)
+}
+
+// backingIndexRE matches the name of Elasticsearch backing and failure store
+// indices, e.g. ".ds-logs-app-default-2026.10.13-000001", capturing the data
+// stream name. It must keep exactly one capture group: a match always has the
+// data stream name at index 1.
+var backingIndexRE = regexp.MustCompile(`^\.(?:ds|fs)-(.+)-\d{4}\.\d{2}\.\d{2}-\d{6,}$`)
+
+// appendDestinationIndex appends the destination index attribute to attrs.
+// The rollover prefix and suffix are stripped from the index name, so that it
+// does not change every time the destination index rolls over. Names that are
+// not in that format are used as is. The attribute is omitted if the index is
+// unknown, e.g. when `_index` is missing from the bulk response filter path.
+func appendDestinationIndex(attrs []attribute.KeyValue, index string) []attribute.KeyValue {
+	if index == "" {
+		return attrs
+	}
+	if m := backingIndexRE.FindStringSubmatch(index); m != nil {
+		index = m[1]
+	}
+	return append(attrs, conventions.DBCollectionName(index))
 }
 
 func withOutcome(outcome string) attribute.KeyValue {

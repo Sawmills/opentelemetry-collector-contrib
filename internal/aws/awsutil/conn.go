@@ -17,7 +17,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"go.uber.org/zap"
-	"golang.org/x/net/http2"
 )
 
 // newHTTPClient returns new HTTP client instance with provided configuration.
@@ -31,22 +30,22 @@ func newHTTPClient(logger *zap.Logger, maxIdle, requestTimeout int, noVerify boo
 		InsecureSkipVerify: noVerify,
 	}
 
-	proxyFunc, err := getProxyFunc(proxyAddress)
+	proxyFunc, err := GetProxyFunc(proxyAddress)
 	if err != nil {
 		logger.Error("unable to obtain proxy URL", zap.Error(err))
 		return nil, err
 	}
+	// HTTP/2 is not enabled by default as we configure TLSClientConfig for
+	// supporting SSL to data plane.
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	protocols.SetHTTP2(true)
+
 	transport := &http.Transport{
 		MaxIdleConnsPerHost: maxIdle,
 		TLSClientConfig:     tls,
 		Proxy:               proxyFunc,
-	}
-
-	// is not enabled by default as we configure TLSClientConfig for supporting SSL to data plane.
-	// http2.ConfigureTransport will setup transport layer to use HTTP2
-	if err = http2.ConfigureTransport(transport); err != nil {
-		logger.Error("unable to configure http2 transport", zap.Error(err))
-		return nil, err
+		Protocols:           protocols,
 	}
 
 	http := &http.Client{
@@ -56,11 +55,10 @@ func newHTTPClient(logger *zap.Logger, maxIdle, requestTimeout int, noVerify boo
 	return http, err
 }
 
-// getProxyFunc returns an appropriate proxy function for http.Transport.
-// When no explicit proxyAddress is configured, it delegates to
-// http.ProxyFromEnvironment which correctly respects NO_PROXY.
-// When an explicit proxyAddress is configured, it uses http.ProxyURL.
-func getProxyFunc(proxyAddress string) (func(*http.Request) (*url.URL, error), error) {
+// GetProxyFunc returns a proxy function for use in http.Transport.
+// When an explicit proxy address is configured, it returns http.ProxyURL.
+// Otherwise, it returns http.ProxyFromEnvironment which respects NO_PROXY.
+func GetProxyFunc(proxyAddress string) (func(*http.Request) (*url.URL, error), error) {
 	if proxyAddress == "" {
 		return http.ProxyFromEnvironment, nil
 	}

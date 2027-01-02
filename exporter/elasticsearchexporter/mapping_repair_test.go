@@ -29,7 +29,6 @@ func TestMappingRepairRetriesOnlyConfirmedRejectedItem(t *testing.T) {
 
 	result := runRejectionResponseFixture(t, oneRejectionLog(), responses, func(config *Config) {
 		config.RepairMappingFailures = true
-		config.Mapping.Mode = "ecs"
 		config.Mapping.AllowedModes = []string{"ecs"}
 	})
 
@@ -40,7 +39,6 @@ func TestMappingRepairRetriesOnlyConfirmedRejectedItem(t *testing.T) {
 
 func enableMappingRepair(config *Config) {
 	config.RepairMappingFailures = true
-	config.Mapping.Mode = "ecs"
 	config.Mapping.AllowedModes = []string{"ecs"}
 }
 
@@ -115,7 +113,7 @@ func mappingRepairConfig() *Config {
 
 func TestMappingRepairRefusesPayloadLogging(t *testing.T) {
 	config := mappingRepairConfig()
-	config.LogFailedDocsInput = true
+	config.TelemetrySettings.LogFailedDocsInput = true
 
 	err := config.Validate()
 
@@ -124,7 +122,7 @@ func TestMappingRepairRefusesPayloadLogging(t *testing.T) {
 
 func TestMappingRepairRequiresPreservedReasons(t *testing.T) {
 	config := mappingRepairConfig()
-	config.PreserveErrorReason = false
+	config.TelemetrySettings.PreserveErrorReason = false
 
 	err := config.Validate()
 

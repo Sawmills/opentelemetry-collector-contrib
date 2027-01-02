@@ -33,7 +33,6 @@ var tcPool = sync.Pool{
 }
 
 // ContextName is the name of the context for logs.
-// Experimental: *NOTE* this constant is subject to change or removal in the future.
 const ContextName = ctxlog.Name
 
 var (
@@ -48,6 +47,7 @@ type TransformContext struct {
 	scopeLogs             plog.ScopeLogs
 	logRecord             plog.LogRecord
 	cache                 pcommon.Map
+	externalCache         *pcommon.Map
 	cachedBodyString      string
 	cachedBodyStringValid bool
 	cachedLowercaseInput  string
@@ -80,15 +80,16 @@ func (tCtx *TransformContext) MarshalLogObject(encoder zapcore.ObjectEncoder) er
 	err := encoder.AddObject("resource", logging.Resource(tCtx.GetResource()))
 	err = errors.Join(err, encoder.AddObject("scope", logging.InstrumentationScope(tCtx.GetInstrumentationScope())))
 	err = errors.Join(err, encoder.AddObject("log_record", logRecord(tCtx.logRecord)))
-	err = errors.Join(err, encoder.AddObject("cache", logging.Map(tCtx.cache)))
+	err = errors.Join(err, encoder.AddObject("cache", logging.Map(getCache(tCtx))))
 	return err
 }
 
 // TransformContextOption represents an option for configuring a TransformContext.
 type TransformContextOption func(*TransformContext)
 
-// NewTransformContext creates a value TransformContext for backward compatibility.
-func NewTransformContext(
+// NewTransformContextValue creates a value TransformContext using the legacy
+// constructor signature. Unlike NewTransformContext it is not pooled, so no Close is required.
+func NewTransformContextValue(
 	logRecord plog.LogRecord,
 	instrumentationScope pcommon.InstrumentationScope,
 	resource pcommon.Resource,
@@ -115,9 +116,24 @@ func NewTransformContext(
 	return tc
 }
 
-// NewTransformContextPtr returns a new TransformContext with the provided parameters from a pool of contexts.
+// WithCache sets an external shared cache on the TransformContext.
+// When set, the cache is shared across multiple TransformContext instances.
+// The caller owns the cache: TransformContext.Close does not clear it, so the caller
+// is responsible for clearing or discarding it when it is no longer needed.
+// pcommon.Map is not safe for concurrent use, so a shared cache must not be used by
+// multiple goroutines at the same time.
+// If cache is nil, the option has no effect and the TransformContext uses its own cache.
+func WithCache(cache *pcommon.Map) TransformContextOption {
+	return func(tCtx *TransformContext) {
+		if cache != nil {
+			tCtx.externalCache = cache
+		}
+	}
+}
+
+// NewTransformContext returns a new TransformContext with the provided parameters from a pool of contexts.
 // Caller must call TransformContext.Close on the returned TransformContext.
-func NewTransformContextPtr(resourceLogs plog.ResourceLogs, scopeLogs plog.ScopeLogs, logRecord plog.LogRecord, options ...TransformContextOption) *TransformContext {
+func NewTransformContext(resourceLogs plog.ResourceLogs, scopeLogs plog.ScopeLogs, logRecord plog.LogRecord, options ...TransformContextOption) *TransformContext {
 	tCtx := tcPool.Get().(*TransformContext)
 	tCtx.resourceLogs = resourceLogs
 	tCtx.scopeLogs = scopeLogs
@@ -140,6 +156,7 @@ func (tCtx *TransformContext) reset() {
 	tCtx.scopeLogs = plog.ScopeLogs{}
 	tCtx.logRecord = plog.LogRecord{}
 	tCtx.cache.Clear()
+	tCtx.externalCache = nil
 	tCtx.cachedBodyString = ""
 	tCtx.cachedBodyStringValid = false
 	tCtx.cachedLowercaseInput = ""
@@ -203,20 +220,18 @@ func (tCtx *TransformContext) GetResource() pcommon.Resource {
 }
 
 // GetScopeSchemaURLItem returns the scope schema URL item from the TransformContext.
-func (tCtx *TransformContext) GetScopeSchemaURLItem() ctxcommon.SchemaURLItem {
+func (tCtx *TransformContext) GetScopeSchemaURLItem() ottl.SchemaURLItem {
 	return tCtx.scopeLogs
 }
 
 // GetResourceSchemaURLItem returns the resource schema URL item from the TransformContext.
-func (tCtx *TransformContext) GetResourceSchemaURLItem() ctxcommon.SchemaURLItem {
+func (tCtx *TransformContext) GetResourceSchemaURLItem() ottl.SchemaURLItem {
 	return tCtx.resourceLogs
 }
 
 // EnablePathContextNames enables the support for path's context names on statements.
 // When this option is configured, all statement's paths must have a valid context prefix,
 // otherwise an error is reported.
-//
-// Experimental: *NOTE* this option is subject to change or removal in the future.
 func EnablePathContextNames() ottl.Option[*TransformContext] {
 	return func(p *ottl.Parser[*TransformContext]) {
 		ottl.WithPathContextNames[*TransformContext]([]string{
@@ -293,6 +308,9 @@ func parseEnum(val *ottl.EnumSymbol) (*ottl.Enum, error) {
 }
 
 func getCache(tCtx *TransformContext) pcommon.Map {
+	if tCtx.externalCache != nil {
+		return *tCtx.externalCache
+	}
 	return tCtx.cache
 }
 
@@ -307,5 +325,6 @@ func pathExpressionParser(cacheGetter ctxcache.Getter[*TransformContext]) ottl.P
 			ctxscope.LegacyName: ctxscope.PathGetSetter[*TransformContext],
 			ctxlog.Name:         ctxlog.PathGetSetter[*TransformContext],
 			ctxotelcol.Name:     ctxotelcol.PathGetSetter[*TransformContext],
-		})
+		},
+	)
 }

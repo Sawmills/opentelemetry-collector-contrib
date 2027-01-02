@@ -4,7 +4,15 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
 
-permissions: read-all
+permissions:
+  actions: read
+  checks: read
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   changedfiles:
@@ -20,9 +28,10 @@ jobs:
       govuln_filter: ${{ steps.changes.outputs.govuln_filter }}
       lint_config: ${{ steps.changes.outputs.lint_config }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Get changes
         shell: bash
@@ -151,12 +160,19 @@ jobs:
     steps:
       - name: Echo changed files
         shell: bash
+        env:
+          SCOPED_MODE: ${{ needs.changedfiles.outputs.mode }}
+          CHANGED_GOLANG_SOURCES: ${{ needs.changedfiles.outputs.go_sources }}
+          CHANGED_GOLANG_TESTS: ${{ needs.changedfiles.outputs.go_tests }}
+          CHANGED_GO_MODULES: ${{ needs.changedfiles.outputs.go_modules }}
         run: |
-          echo "mode: ${{ needs.changedfiles.outputs.mode }}"
-          echo "go_sources: ${{ needs.changedfiles.outputs.go_sources }}"
-          echo "go_tests: ${{ needs.changedfiles.outputs.go_tests }}"
-          echo "go_modules: ${{ needs.changedfiles.outputs.go_modules }}"
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+          echo "mode: ${SCOPED_MODE}"
+          echo "go_sources: ${CHANGED_GOLANG_SOURCES}"
+          echo "go_tests: ${CHANGED_GOLANG_TESTS}"
+          echo "go_modules: ${CHANGED_GO_MODULES}"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Free disk space and configure Go caches
         run: |
           ./.github/workflows/scripts/free-disk-space.sh
@@ -166,7 +182,7 @@ jobs:
           } >> "$GITHUB_ENV"
       # Let the scoped commands fetch their own dependencies. A cold
       # repo-wide download or cache restore can exceed hosted disk space.
-      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
           go-version: oldstable
           cache: false
@@ -228,7 +244,9 @@ jobs:
     if: needs.changedfiles.outputs.mode == 'queuedrain_harness'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Validate queuedrain shell harness
         run: |
           bash -n test/queuedrain/run.sh
@@ -242,7 +260,9 @@ jobs:
     if: needs.changedfiles.outputs.mode == 'ci_workflows'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Validate allowlisted CI workflow and action YAML syntax
         run: |
           python3 - <<'PY'
@@ -265,20 +285,26 @@ jobs:
     if: needs.changedfiles.outputs.mode == 'scoped'
     strategy:
       matrix:
-        runner: [windows-2022, windows-2025, windows-11-arm]
+        runner: [windows-2022, windows-2025, windows-11-vs2026-arm]
     runs-on: ${{ matrix.runner }}
     env:
       # The gcc installed on the Windows arm64 runner doesn't ship native ARM libraries so we need to disable CGO.
-      CGO_ENABLED: ${{ matrix.runner == 'windows-11-arm' && '0' || '' }}
+      CGO_ENABLED: ${{ matrix.runner == 'windows-11-vs2026-arm' && '0' || '' }}
     steps:
       - name: Echo changed files
         shell: bash
+        env:
+          SCOPED_MODE: ${{ needs.changedfiles.outputs.mode }}
+          CHANGED_GOLANG_SOURCES: ${{ needs.changedfiles.outputs.go_sources }}
+          CHANGED_GOLANG_TESTS: ${{ needs.changedfiles.outputs.go_tests }}
         run: |
-          echo "mode: ${{ needs.changedfiles.outputs.mode }}"
-          echo "go_sources: ${{ needs.changedfiles.outputs.go_sources }}"
-          echo "go_tests: ${{ needs.changedfiles.outputs.go_tests }}"
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
-      - uses: ./.github/actions/setup-go-tools
+          echo "mode: ${SCOPED_MODE}"
+          echo "go_sources: ${CHANGED_GOLANG_SOURCES}"
+          echo "go_tests: ${CHANGED_GOLANG_TESTS}"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-go-tools
         with:
           go-version: oldstable
 

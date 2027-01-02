@@ -204,6 +204,14 @@ func TestWithDNSResolverNoEndpoints(t *testing.T) {
 		},
 	}
 
+	dnsRes, ok := p.res.(*dnsResolver)
+	require.True(t, ok)
+	dnsRes.resolver = &mockDNSResolver{
+		onLookupIPAddr: func(context.Context, string) ([]net.IPAddr, error) {
+			return nil, nil
+		},
+	}
+
 	err = p.Start(t.Context(), componenttest.NewNopHost())
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, p.Shutdown(t.Context())) }()

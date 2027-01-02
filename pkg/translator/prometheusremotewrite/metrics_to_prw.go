@@ -15,8 +15,6 @@ import (
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/pmetric"
 	"go.uber.org/multierr"
-
-	"github.com/open-telemetry/opentelemetry-collector-contrib/pkg/translator/prometheus"
 )
 
 type Settings struct {
@@ -36,6 +34,10 @@ type Settings struct {
 	DisableScopeInfo          bool
 	AddMetricSuffixes         bool
 	SendMetadata              bool
+	// ConvertExplicitHistogramsToNHCB converts explicit-bucket histograms to NHCB (schema -53) instead of classic series.
+	ConvertExplicitHistogramsToNHCB bool
+	// KeepClassicHistograms also emits the classic series alongside NHCB; no effect unless ConvertExplicitHistogramsToNHCB is set.
+	KeepClassicHistograms bool
 }
 
 func (s Settings) metricNamer() otlptranslator.MetricNamer {
@@ -45,10 +47,14 @@ func (s Settings) metricNamer() otlptranslator.MetricNamer {
 	return otlptranslator.MetricNamer{WithMetricSuffixes: s.AddMetricSuffixes, Namespace: s.Namespace}
 }
 
+func (s Settings) unitNamer() otlptranslator.UnitNamer {
+	return otlptranslator.UnitNamer{UTF8Allowed: s.TranslationStrategy != "" && !s.TranslationStrategy.ShouldEscape()}
+}
+
 func (s Settings) labelNamer() otlptranslator.LabelNamer {
 	return otlptranslator.LabelNamer{
 		UTF8Allowed:                 s.TranslationStrategy != "" && !s.TranslationStrategy.ShouldEscape(),
-		UnderscoreLabelSanitization: !prometheus.DropSanitizationGate.IsEnabled(),
+		PreserveMultipleUnderscores: true,
 	}
 }
 
@@ -84,7 +90,7 @@ func newPrometheusConverter(settings Settings) *prometheusConverter {
 		conflicts:   map[uint64][]*prompb.TimeSeries{},
 		metricNamer: settings.metricNamer(),
 		labelNamer:  settings.labelNamer(),
-		unitNamer:   otlptranslator.UnitNamer{},
+		unitNamer:   settings.unitNamer(),
 	}
 }
 
@@ -135,7 +141,11 @@ func (c *prometheusConverter) fromMetrics(md pmetric.Metrics, settings Settings)
 						errs = multierr.Append(errs, fmt.Errorf("empty data points. %s is dropped", metric.Name()))
 						break
 					}
-					errs = multierr.Append(errs, c.addSumNumberDataPoints(dataPoints, resource, scope, metric, settings, promName))
+					if metric.Sum().IsMonotonic() {
+						errs = multierr.Append(errs, c.addSumNumberDataPoints(dataPoints, resource, scope, metric, settings, promName))
+					} else {
+						errs = multierr.Append(errs, c.addGaugeNumberDataPoints(dataPoints, resource, scope, settings, promName))
+					}
 				case pmetric.MetricTypeHistogram:
 					dataPoints := metric.Histogram().DataPoints()
 					if dataPoints.Len() == 0 {
@@ -168,7 +178,7 @@ func (c *prometheusConverter) fromMetrics(md pmetric.Metrics, settings Settings)
 				}
 			}
 		}
-		errs = multierr.Append(errs, addResourceTargetInfo(resource, settings, mostRecentTimestamp, c))
+		errs = multierr.Append(errs, c.addResourceTargetInfo(resource, settings, mostRecentTimestamp))
 	}
 
 	return errs

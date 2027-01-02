@@ -6,6 +6,7 @@ package ottlfuncs_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -23,7 +24,10 @@ func TestTryParseJSONPreservesParseJSONFields(t *testing.T) {
 		`{}`, `[]`,
 	} {
 		getter := ottl.StandardStringGetter[any]{Getter: func(context.Context, any) (any, error) { return body, nil }}
-		parse, err := ottlfuncs.NewParseJSONFactory[any]().CreateFunction(ottl.FunctionContext{}, &ottlfuncs.ParseJSONArguments[any]{Target: getter})
+		parseFactory := ottlfuncs.NewParseJSONFactory[any]()
+		parseArgs := parseFactory.CreateDefaultArguments()
+		reflect.ValueOf(parseArgs).Elem().FieldByName("Target").Set(reflect.ValueOf(ottl.StringGetter[any](getter)))
+		parse, err := parseFactory.CreateFunction(ottl.FunctionContext{}, parseArgs)
 		require.NoError(t, err)
 		want, err := parse(t.Context(), nil)
 		require.NoError(t, err)
@@ -64,7 +68,7 @@ func TestTryParseJSONReturnsNilForGetterFailure(t *testing.T) {
 }
 
 func TestTryParseJSONRejectsIncorrectFactoryArguments(t *testing.T) {
-	_, err := ottlfuncs.NewTryParseJSONFactory[any]().CreateFunction(ottl.FunctionContext{}, &ottlfuncs.IsStringArguments[any]{})
+	_, err := ottlfuncs.NewTryParseJSONFactory[any]().CreateFunction(ottl.FunctionContext{}, &struct{}{})
 	require.ErrorContains(t, err, "TryParseJSONFactory args must be of type")
 }
 

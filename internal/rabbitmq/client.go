@@ -41,6 +41,7 @@ type DeferredConfirmation interface {
 type connectionHolder struct {
 	url              string
 	config           amqp.Config
+	authFactory      func() amqp.Authentication
 	connection       *amqp.Connection
 	logger           *zap.Logger
 	connLock         *sync.Mutex
@@ -56,9 +57,13 @@ type deferredConfirmationHolder struct {
 }
 
 type DialConfig struct {
-	URL               string
-	Vhost             string
-	Auth              amqp.Authentication
+	URL   string
+	Vhost string
+	// Auth builds a fresh Authentication value for every dial attempt. amqp091-go
+	// zeroes out a PlainAuth/AMQPlainAuth's password in place after a successful
+	// connection, so reusing a single Authentication instance across reconnects
+	// would send an empty password on the second attempt.
+	Auth              func() amqp.Authentication
 	ConnectionTimeout time.Duration
 	Heartbeat         time.Duration
 	TLS               *tls.Config
@@ -79,13 +84,13 @@ func (c *client) DialConfig(config DialConfig) (Connection, error) {
 	ch := &connectionHolder{
 		url: config.URL,
 		config: amqp.Config{
-			SASL:            []amqp.Authentication{config.Auth},
 			Vhost:           config.Vhost,
 			TLSClientConfig: config.TLS,
 			Heartbeat:       config.Heartbeat,
 			Dial:            amqp.DefaultDial(config.ConnectionTimeout),
 			Properties:      properties,
 		},
+		authFactory:      config.Auth,
 		logger:           c.logger,
 		connLock:         &sync.Mutex{},
 		connectionErrors: make(chan *amqp.Error, 1),
@@ -131,7 +136,12 @@ func (c *connectionHolder) ReconnectIfUnhealthy() error {
 func (c *connectionHolder) connect() error {
 	c.logger.Debug("Connecting to rabbitmq")
 
-	connection, err := amqp.DialConfig(c.url, c.dialConfig())
+	// Rebuild SASL from scratch on every dial attempt: amqp091-go zeroes out a
+	// PlainAuth/AMQPlainAuth's password in place once a connection is opened
+	// successfully, so a stale amqp.Config reused across reconnects would send
+	// an empty password.
+	c.config.SASL = []amqp.Authentication{c.authFactory()}
+	connection, err := amqp.DialConfig(c.url, c.config)
 	if connection != nil {
 		c.connection = connection
 	}
@@ -144,27 +154,6 @@ func (c *connectionHolder) connect() error {
 	c.connectionErrors = make(chan *amqp.Error, 1)
 	c.connection.NotifyClose(c.connectionErrors)
 	return nil
-}
-
-// dialConfig returns the connection config with fresh copies of the SASL mechanisms.
-// amqp091-go clears the password of the mechanism it used after a successful
-// handshake, so reusing c.config.SASL would send an empty password on reconnect.
-func (c *connectionHolder) dialConfig() amqp.Config {
-	config := c.config
-	config.SASL = make([]amqp.Authentication, len(c.config.SASL))
-	for i, auth := range c.config.SASL {
-		switch a := auth.(type) {
-		case *amqp.PlainAuth:
-			authCopy := *a
-			config.SASL[i] = &authCopy
-		case *amqp.AMQPlainAuth:
-			authCopy := *a
-			config.SASL[i] = &authCopy
-		default:
-			config.SASL[i] = auth
-		}
-	}
-	return config
 }
 
 func (c *connectionHolder) Close() error {

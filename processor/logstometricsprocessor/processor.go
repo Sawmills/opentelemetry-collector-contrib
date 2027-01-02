@@ -142,7 +142,7 @@ func (p *logsToMetricsProcessor) ConsumeLogs(ctx context.Context, logs plog.Logs
 
 					// The transform context is created from original attributes so that the
 					// OTTL expressions are also applied on the original attributes.
-					tCtx := ottllog.NewTransformContextPtr(resourceLog, scopeLog, log)
+					tCtx := ottllog.NewTransformContext(resourceLog, scopeLog, log)
 					if md.Conditions != nil {
 						match, err := md.Conditions.Eval(ctx, tCtx)
 						if err != nil {

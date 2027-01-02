@@ -7,10 +7,11 @@ import (
 	"errors"
 	"sync"
 
-	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/embedded"
 	"go.opentelemetry.io/otel/trace"
+
+	"go.opentelemetry.io/collector/component"
 )
 
 func Meter(settings component.TelemetrySettings) metric.Meter {
@@ -24,32 +25,33 @@ func Tracer(settings component.TelemetrySettings) trace.Tracer {
 // TelemetryBuilder provides an interface for components to report telemetry
 // as defined in metadata and user config.
 type TelemetryBuilder struct {
-	meter                                      metric.Meter
-	mu                                         sync.Mutex
-	registrations                              []metric.Registration
-	LoadbalancerBackendCount                   metric.Int64Gauge
-	LoadbalancerBackendFailOpenTotal           metric.Int64Counter
-	LoadbalancerBackendFailed                  metric.Int64Counter
-	LoadbalancerBackendLatency                 metric.Int64Histogram
-	LoadbalancerBackendLogRequestsInFlight     metric.Int64UpDownCounter
-	LoadbalancerBackendOutcome                 metric.Int64Counter
-	LoadbalancerBackendQuarantineTotal         metric.Int64Counter
-	LoadbalancerBackendRequestBytes            metric.Int64Histogram
-	LoadbalancerBackendRequestBytesTotal       metric.Int64Counter
-	LoadbalancerBackendRequestItems            metric.Int64Histogram
-	LoadbalancerBackendRequestItemsTotal       metric.Int64Counter
-	LoadbalancerBackendRequestTotal            metric.Int64Counter
-	LoadbalancerBackendRerouteTotal            metric.Int64Counter
-	LoadbalancerBackendStaleTotal              metric.Int64Counter
-	LoadbalancerBackendState                   metric.Int64ObservableGauge
-	LoadbalancerBackendSubsetDisplacementTotal metric.Int64Counter
-	LoadbalancerBackendTimeoutTotal            metric.Int64Counter
-	LoadbalancerBackendUnquarantineTotal       metric.Int64Counter
-	LoadbalancerBackends                       metric.Int64ObservableGauge
-	LoadbalancerNumBackendUpdates              metric.Int64Counter
-	LoadbalancerNumBackends                    metric.Int64Gauge
-	LoadbalancerNumResolutions                 metric.Int64Counter
-	LoadbalancerNumSelectedBackends            metric.Int64Gauge
+	meter                                       metric.Meter
+	mu                                          sync.Mutex
+	registrations                               []metric.Registration
+	LoadbalancerBackendCount                    metric.Int64Gauge
+	LoadbalancerBackendFailOpenTotal            metric.Int64Counter
+	LoadbalancerBackendFailed                   metric.Int64Counter
+	LoadbalancerBackendLatency                  metric.Int64Histogram
+	LoadbalancerBackendLogRequestsInFlight      metric.Int64UpDownCounter
+	LoadbalancerBackendOutcome                  metric.Int64Counter
+	LoadbalancerBackendQuarantineTotal          metric.Int64Counter
+	LoadbalancerBackendRequestBytes             metric.Int64Histogram
+	LoadbalancerBackendRequestBytesTotal        metric.Int64Counter
+	LoadbalancerBackendRequestItems             metric.Int64Histogram
+	LoadbalancerBackendRequestItemsTotal        metric.Int64Counter
+	LoadbalancerBackendRequestTotal             metric.Int64Counter
+	LoadbalancerBackendRerouteTotal             metric.Int64Counter
+	LoadbalancerBackendStaleTotal               metric.Int64Counter
+	LoadbalancerBackendState                    metric.Int64ObservableGauge
+	LoadbalancerBackendSubsetDisplacementTotal  metric.Int64Counter
+	LoadbalancerBackendTimeoutTotal             metric.Int64Counter
+	LoadbalancerBackendUnquarantineTotal        metric.Int64Counter
+	LoadbalancerBackends                        metric.Int64ObservableGauge
+	LoadbalancerNumBackendUpdates               metric.Int64Counter
+	LoadbalancerNumBackends                     metric.Int64Gauge
+	LoadbalancerNumResolutions                  metric.Int64Counter
+	LoadbalancerNumSelectedBackends             metric.Int64Gauge
+	LoadbalancerRandomnessTracestateUnparseable metric.Int64Counter
 }
 
 // TelemetryBuilderOption applies changes to default builder.
@@ -260,6 +262,12 @@ func NewTelemetryBuilder(settings component.TelemetrySettings, options ...Teleme
 		"otelcol_loadbalancer_num_selected_backends",
 		metric.WithDescription("Current number of backends selected for routing. [Development]"),
 		metric.WithUnit("{backends}"),
+	)
+	errs = errors.Join(errs, err)
+	builder.LoadbalancerRandomnessTracestateUnparseable, err = builder.meter.Int64Counter(
+		"otelcol_loadbalancer_randomness_tracestate_unparseable",
+		metric.WithDescription("Number of traces that fell back to trace ID randomness because their tracestate carried an explicit randomness value (rv) that was lost to a parse error. Counted once per trace per batch (the first span resolved for the trace), not per span. Parse errors where a valid rv survives are not counted (routing still uses the rv), and neither are unparseable tracestates that never carried an rv (the trace would have routed by trace ID regardless). [Development]"),
+		metric.WithUnit("{traces}"),
 	)
 	errs = errors.Join(errs, err)
 	return &builder, errs

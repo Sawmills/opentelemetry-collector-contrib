@@ -65,7 +65,7 @@ func TestSourceMetadataRoundTrip(t *testing.T) {
 				require.Equal(t, int64(1000), series.Samples[0].Timestamp)
 				require.Equal(t, []prompb.Label{{Name: "__name__", Value: tt.metricName}, {Name: "instance", Value: "source:9090"}}, series.Labels)
 			}
-			rows, err := prw.OtelMetricsToMetadata(md, false, "")
+			rows, err := prw.OtelMetricsToMetadata(md, prw.Settings{})
 			require.NoError(t, err)
 			if tt.wantMetadata {
 				require.Len(t, rows, 1)
@@ -98,7 +98,7 @@ func TestNativeHistogramMetadataWithoutDeclaration(t *testing.T) {
 			rm := md.ResourceMetrics().AppendEmpty()
 			rm.Resource().Attributes().PutStr("service.instance.id", "source:9090")
 			mf.appendMetric(rm.ScopeMetrics().AppendEmpty().Metrics(), false)
-			rows, err := prw.OtelMetricsToMetadata(md, false, "")
+			rows, err := prw.OtelMetricsToMetadata(md, prw.Settings{})
 			require.NoError(t, err)
 			require.Equal(t, []*prompb.MetricMetadata{{Type: prompb.MetricMetadata_HISTOGRAM, MetricFamilyName: name}}, rows)
 			ts, err := prw.FromMetrics(md, prw.Settings{DisableTargetInfo: true, DisableScopeInfo: true})

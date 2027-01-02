@@ -14,8 +14,8 @@ import (
 	"go.opentelemetry.io/collector/config/confignet"
 	"go.opentelemetry.io/collector/config/configoptional"
 	"go.opentelemetry.io/collector/config/configtls"
+	"go.opentelemetry.io/collector/confmap"
 	"go.opentelemetry.io/collector/confmap/confmaptest"
-	"go.opentelemetry.io/collector/confmap/xconfmap"
 
 	"github.com/open-telemetry/opentelemetry-collector-contrib/receiver/awsfirehosereceiver/internal/metadata"
 )
@@ -36,25 +36,25 @@ func TestLoadConfig(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, sub.Unmarshal(cfg))
 
-			err = xconfmap.Validate(cfg)
+			err = confmap.Validate(cfg)
 			assert.NoError(t, err)
+			serverConfig := confighttp.NewDefaultServerConfig()
+			serverConfig.NetAddr = confignet.AddrConfig{
+				Transport: "tcp",
+				Endpoint:  "0.0.0.0:4433",
+			}
+			serverConfig.TLS = configoptional.Some(configtls.ServerConfig{
+				Config: configtls.Config{
+					CertFile: "server.crt",
+					KeyFile:  "server.key",
+				},
+			})
 			require.Equal(t, &Config{
-				RecordType: configType,
-				AccessKey:  "some_access_key",
+				RecordType:   configType,
+				AccessKey:    "some_access_key",
+				ServerConfig: serverConfig,
 				CommonAttributes: CommonAttributesConfig{
 					OnInvalid: commonAttributesOnInvalidIgnore,
-				},
-				ServerConfig: confighttp.ServerConfig{
-					NetAddr: confignet.AddrConfig{
-						Transport: "tcp",
-						Endpoint:  "0.0.0.0:4433",
-					},
-					TLS: configoptional.Some(configtls.ServerConfig{
-						Config: configtls.Config{
-							CertFile: "server.crt",
-							KeyFile:  "server.key",
-						},
-					}),
 				},
 			}, cfg)
 		})
@@ -72,7 +72,7 @@ func TestLoadConfigInvalid(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, sub.Unmarshal(cfg))
 
-	err = xconfmap.Validate(cfg)
+	err = confmap.Validate(cfg)
 	assert.ErrorIs(t, err, errRecordTypeEncodingSet)
 }
 

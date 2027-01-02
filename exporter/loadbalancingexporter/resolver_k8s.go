@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,8 +25,6 @@ import (
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/cache"
-	"k8s.io/utils/ptr"
-	"k8s.io/utils/strings/slices"
 	"sigs.k8s.io/controller-runtime/pkg/client/config"
 
 	"github.com/open-telemetry/opentelemetry-collector-contrib/exporter/loadbalancingexporter/internal/metadata"
@@ -53,6 +52,7 @@ type k8sResolver struct {
 	svcNs   string
 	port    []int32
 
+	client         kubernetes.Interface
 	handler        *handler
 	once           *sync.Once
 	epsListWatcher cache.ListerWatcher
@@ -93,7 +93,7 @@ func newK8sResolver(clt kubernetes.Interface,
 	}
 	r := &k8sResolver{
 		logger: logger, svcName: name, svcNs: namespace, port: ports,
-		once: &sync.Once{}, endpointsStore: epsStore, epsListWatcher: epsListWatcher,
+		client: clt, once: &sync.Once{}, endpointsStore: epsStore, epsListWatcher: epsListWatcher,
 		handler: h, stopCh: make(chan struct{}), lwTimeout: timeout,
 		telemetry: tb, returnNames: returnNames,
 	}
@@ -140,36 +140,49 @@ func newK8sServiceListWatcher(clt kubernetes.Interface, logger *zap.Logger, serv
 		}
 	}
 
+	return name, namespace, newEndpointSliceListWatcher(clt, name, namespace, timeout), nil
+}
+
+// newEndpointSliceListWatcher builds the list/watch for a service's EndpointSlices.
+// clt is only dereferenced when the list/watch runs, so it may be nil until start().
+func newEndpointSliceListWatcher(clt kubernetes.Interface, name, namespace string, timeout time.Duration) *cache.ListWatch {
 	epsSelector := fmt.Sprintf("kubernetes.io/service-name=%s", name)
-	epsListWatcher := &cache.ListWatch{
+	return &cache.ListWatch{
 		ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
 			options.LabelSelector = epsSelector
-			options.TimeoutSeconds = ptr.To[int64](int64(timeout.Seconds()))
+			options.TimeoutSeconds = new(int64(timeout.Seconds()))
 			return clt.DiscoveryV1().EndpointSlices(namespace).List(ctx, options)
 		},
 		WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
 			options.LabelSelector = epsSelector
-			options.TimeoutSeconds = ptr.To[int64](int64(timeout.Seconds()))
+			options.TimeoutSeconds = new(int64(timeout.Seconds()))
 			return clt.DiscoveryV1().EndpointSlices(namespace).Watch(ctx, options)
 		},
 	}
-
-	return name, namespace, epsListWatcher, nil
 }
 
 func (r *k8sResolver) start(_ context.Context) error {
 	var initErr error
 	r.once.Do(func() {
-		if r.epsListWatcher != nil {
-			r.logger.Debug("creating and starting endpoints informer")
-			epsInformer := cache.NewSharedInformer(r.epsListWatcher, &discoveryv1.EndpointSlice{}, 0)
-			if _, err := epsInformer.AddEventHandler(r.handler); err != nil {
-				r.logger.Error("unable to start watching for changes to the specified service names", zap.Error(err))
+		// The client is created lazily so validation can run outside a cluster.
+		if r.client == nil {
+			clt, err := newInClusterClient()
+			if err != nil {
+				initErr = err
+				return
 			}
-			go epsInformer.Run(r.stopCh)
-			if !cache.WaitForCacheSync(r.stopCh, epsInformer.HasSynced) {
-				initErr = errors.New("endpoints informer not sync")
-			}
+			r.client = clt
+			r.epsListWatcher = newEndpointSliceListWatcher(clt, r.svcName, r.svcNs, r.lwTimeout)
+		}
+
+		r.logger.Debug("creating and starting endpoints informer")
+		epsInformer := cache.NewSharedInformer(r.epsListWatcher, &discoveryv1.EndpointSlice{}, 0)
+		if _, err := epsInformer.AddEventHandler(r.handler); err != nil {
+			r.logger.Error("unable to start watching for changes to the specified service names", zap.Error(err))
+		}
+		go epsInformer.Run(r.stopCh)
+		if !cache.WaitForCacheSync(r.stopCh, epsInformer.HasSynced) {
+			initErr = errors.New("endpoints informer not sync")
 		}
 	})
 	if initErr != nil {
